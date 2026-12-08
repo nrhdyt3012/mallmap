@@ -11,11 +11,11 @@ object Repo {
     const val DEMO_ADMIN_EMAIL = "admin@mallmap.test"
     const val DEMO_ADMIN_PASSWORD = "admin123"
 
-    val sites = listOf(
+    val sites = mutableStateListOf(
         Site(1, "Royal Plaza", "mall", "Jl. Jend. A. Yani, Surabaya", -7.3125, 112.7340),
         Site(2, "Tunjungan Plaza (demo)", "mall", "Jl. Basuki Rahmat, Surabaya", -7.2624, 112.7380),
     )
-    val floors = listOf(
+    val floors = mutableStateListOf(
         Floor(1, 1, 1, "Lantai 1", 1000, 600, 0.1),
         Floor(2, 1, 2, "Lantai 2", 1000, 600, 0.1),
         Floor(3, 2, 1, "Lantai 1", 1000, 600, 0.1),
@@ -24,7 +24,7 @@ object Repo {
         Category(1, "Makanan & Minuman"), Category(2, "Retail"),
         Category(3, "Hiburan"), Category(4, "Buku & Alat Tulis"),
     )
-    val nodes = listOf(
+    val nodes = mutableStateListOf(
         MapNode(1, 1, 100f, 300f, "corridor"), MapNode(2, 1, 250f, 300f, "corridor"),
         MapNode(3, 1, 400f, 300f, "corridor"), MapNode(4, 1, 500f, 300f, "corridor"),
         MapNode(5, 1, 600f, 300f, "corridor"), MapNode(6, 1, 700f, 300f, "corridor"),
@@ -34,19 +34,19 @@ object Repo {
         MapNode(13, 3, 200f, 300f, "corridor"), MapNode(14, 3, 500f, 300f, "corridor"),
         MapNode(15, 3, 800f, 300f, "corridor"),
     )
-    val edges = listOf(
+    val edges = mutableStateListOf(
         MapEdge(1, 1, 2, 15.0), MapEdge(2, 2, 3, 15.0), MapEdge(3, 3, 4, 10.0),
         MapEdge(4, 4, 5, 10.0), MapEdge(5, 5, 6, 10.0), MapEdge(6, 6, 7, 10.0),
         MapEdge(7, 7, 8, 10.0), MapEdge(8, 7, 11, 12.0), MapEdge(9, 9, 10, 20.0),
         MapEdge(10, 10, 11, 30.0), MapEdge(11, 11, 12, 10.0),
         MapEdge(12, 13, 14, 30.0), MapEdge(13, 14, 15, 30.0),
     )
-    val kiosks = listOf(
+    val kiosks = mutableStateListOf(
         Kiosk(1, 1, 4, "Kiosk Lantai 1 Tengah", 500f, 300f),
         Kiosk(2, 3, 14, "Kiosk Tunjungan", 500f, 300f),
     )
-    val videotrons = listOf(Videotron(1, 1, "Videotron Lantai 1 Timur", "Dekat pintu timur lantai 1", 950f, 230f))
-    val adContents = listOf(
+    val videotrons = mutableStateListOf(Videotron(1, 1, "Videotron Lantai 1 Timur", "Dekat pintu timur lantai 1", 950f, 230f))
+    val adContents = mutableStateListOf(
         AdContent(1, "Promo Akhir Tahun", "Gramedia", 10, "https://www.w3schools.com/html/mov_bbb.mp4"),
         AdContent(2, "Menu Burger Baru", "McDonald's", 15, "https://media.w3.org/2010/05/sintel/trailer.mp4"),
         AdContent(3, "Diskon Perkakas", "Mr DIY", 10, "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"),
@@ -74,10 +74,11 @@ object Repo {
         Event(3, 8, "Band Tipe-X Live", "Penampilan band live.", dt(2026, 12, 12, 19, 0), dt(2026, 12, 12, 21, 0)),
         Event(4, 9, "Nonton Bareng Premiere", "Pemutaran perdana film terbaru.", dt(2026, 12, 18, 19, 0), dt(2026, 12, 18, 22, 0)),
     )
+    // Jam tayang harian "HH:mm". Iklan yang jamnya beririsan diputar bergantian.
     val schedules = mutableStateListOf(
-        AdSchedule(1, 1, 1, dt(2026, 12, 17, 8, 0), dt(2026, 12, 17, 12, 0), 1),
-        AdSchedule(2, 1, 2, dt(2026, 12, 17, 12, 0), dt(2026, 12, 17, 16, 0), 2),
-        AdSchedule(3, 1, 3, dt(2026, 12, 17, 16, 0), dt(2026, 12, 17, 22, 0), 3),
+        AdSchedule(1, 1, 1, "06:00", "23:59", 1),
+        AdSchedule(2, 1, 2, "06:00", "18:00", 2),
+        AdSchedule(3, 1, 3, "18:00", "06:00", 3),
     )
 
     private fun p2(n: Int) = n.toString().padStart(2, '0')
@@ -135,4 +136,50 @@ object Repo {
         if (i >= 0) schedules[i] = s
     }
     fun deleteSchedule(id: Int) { schedules.removeAll { it.id == id } }
+
+    // ---- Tempat, lantai, konten ----
+    private fun next(ids: List<Int>) = (ids.maxOrNull() ?: 0) + 1
+    fun saveSite(s: Site) {
+        val i = sites.indexOfFirst { it.id == s.id }
+        if (i >= 0) sites[i] = s else sites.add(s.copy(id = next(sites.map { it.id })))
+    }
+    fun deleteSite(id: Int) {
+        floorsOf(id).forEach { deleteFloor(it.id) }
+        sites.removeAll { it.id == id }
+    }
+    /** Lantai baru langsung punya lorong lurus (3 node) supaya venue bisa ditambahkan. */
+    fun addFloor(siteId: Int) {
+        val level = (floorsOf(siteId).maxOfOrNull { it.level } ?: 0) + 1
+        val id = next(floors.map { it.id })
+        val n = next(nodes.map { it.id })
+        val e = next(edges.map { it.id })
+        floors.add(Floor(id, siteId, level, "Lantai $level", 1000, 600, 0.1))
+        listOf(200f, 500f, 800f).forEachIndexed { i, x -> nodes.add(MapNode(n + i, id, x, 300f, "corridor")) }
+        edges.add(MapEdge(e, n, n + 1, 30.0))
+        edges.add(MapEdge(e + 1, n + 1, n + 2, 30.0))
+        if (kioskOf(siteId) == null) kiosks.add(Kiosk(next(kiosks.map { it.id }), id, n + 1, "Pintu utama", 500f, 300f))
+    }
+    fun deleteFloor(id: Int) {
+        venues.filter { it.floorId == id }.forEach { deleteVenue(it.id) }
+        val gone = nodesOfFloor(id).map { it.id }
+        edges.removeAll { it.fromNodeId in gone || it.toNodeId in gone }
+        nodes.removeAll { it.floorId == id }
+        kiosks.removeAll { it.floorId == id }
+        val boards = videotrons.filter { it.floorId == id }.map { it.id }
+        schedules.removeAll { it.videotronId in boards }
+        videotrons.removeAll { it.floorId == id }
+        floors.removeAll { it.id == id }
+    }
+    fun addVideotron(floorId: Int) {
+        val id = next(videotrons.map { it.id })
+        videotrons.add(Videotron(id, floorId, "Videotron $id", floor(floorId).name, 950f, 230f))
+    }
+    fun saveAd(a: AdContent) {
+        val i = adContents.indexOfFirst { it.id == a.id }
+        if (i >= 0) adContents[i] = a else adContents.add(a.copy(id = next(adContents.map { it.id })))
+    }
+    fun deleteAd(id: Int) {
+        schedules.removeAll { it.adContentId == id }
+        adContents.removeAll { it.id == id }
+    }
 }

@@ -52,6 +52,8 @@ private val dtRegex = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")
 /** Mengembalikan teks waktu bila formatnya "yyyy-MM-dd HH:mm", selain itu null. */
 fun parseDateTime(s: String): String? = s.trim().takeIf { dtRegex.matches(it) }
 
+fun parseTime(s: String): String? = s.trim().takeIf { Regex("([01]\\d|2[0-3]):[0-5]\\d").matches(it) }
+
 /** Tambah jam (maksimal sampai jam 23 di hari yang sama). */
 fun addHours(s: String, h: Int): String {
     val hour = (s.substring(11, 13).toInt() + h).coerceAtMost(23)

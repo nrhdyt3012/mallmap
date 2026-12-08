@@ -85,12 +85,14 @@ fun App() {
             if (drawer.currentValue == DrawerValue.Closed && drawer.targetValue == DrawerValue.Closed) CompositionLocalProvider(LocalMenu provides openMenu) {
             when (val s = stack.last()) {
                 Screen.Home -> HomeMapScreen(
+                    isAdmin = loggedIn,
+                    onVenues = { push(Screen.AdminVenues) },
                     onFloorPlan = { push(Screen.MapScr(it)) },
                     onVenue = { push(Screen.VenueScr(it)) },
                     onVideotron = { push(Screen.Videotrons) },
                 )
                 Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
-                Screen.Videotrons -> VideotronScreen()
+                Screen.Videotrons -> VideotronScreen(::back)
                 is Screen.MapScr -> MapScreen(
                     siteId = s.siteId, onBack = ::back,
                     onVenue = { push(Screen.VenueScr(it)) },

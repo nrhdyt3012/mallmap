@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.mallmap.data.AdSchedule
+import com.example.mallmap.data.AdContent
 import com.example.mallmap.data.Event
 import com.example.mallmap.data.Repo
 import com.example.mallmap.data.Venue
@@ -217,8 +218,8 @@ private fun EventFormDialog(initial: Event, onDismiss: () -> Unit, onSave: (Even
         error = error,
         onDismiss = onDismiss,
         onSave = {
-            val s = parseDateTime(start)
-            val e = parseDateTime(end)
+            val s = parseTime(start)
+            val e = parseTime(end)
             when {
                 title.isBlank() -> error = "Judul wajib diisi"
                 s == null || e == null -> error = "Format waktu: yyyy-MM-dd HH:mm (contoh 2026-12-20 15:00)"
@@ -231,52 +232,67 @@ private fun EventFormDialog(initial: Event, onDismiss: () -> Unit, onSave: (Even
         OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
         Text("Venue", style = MaterialTheme.typography.labelMedium)
         ChipRow(Repo.venues.toList(), Repo.venue(venueId), { it.name }) { venueId = it.id }
-        OutlinedTextField(start, { start = it }, label = { Text("Mulai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(end, { end = it }, label = { Text("Selesai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(start, { start = it }, label = { Text("Mulai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(end, { end = it }, label = { Text("Selesai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
 }
 
 // ======================= Videotron & jadwal iklan =======================
 @Composable
 fun AdminVideotronScreen(onBack: () -> Unit) {
-    var vtId by remember { mutableIntStateOf(Repo.videotrons.first().id) }
+    var vtId by remember { mutableIntStateOf(Repo.videotrons.firstOrNull()?.id ?: 0) }
     var form by remember { mutableStateOf<AdSchedule?>(null) }
-    val vt = Repo.videotrons.first { it.id == vtId }
-    val list = Repo.schedules.filter { it.videotronId == vtId }.sortedBy { it.startAt }
+    var adForm by remember { mutableStateOf<AdContent?>(null) }
+    val list = Repo.schedules.filter { it.videotronId == vtId }.sortedBy { it.playOrder }
 
-    AppScaffold(
-        "Videotron & Jadwal", onBack,
-        fab = {
-            FloatingActionButton(onClick = {
-                val start = list.lastOrNull()?.endAt ?: NOW_DEFAULT
-                form = AdSchedule(0, vtId, Repo.adContents.first().id, start, addHours(start, 1), list.size + 1)
-            }) { Text("+") }
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ChipRow(Repo.videotrons, vt, { it.name }) { vtId = it.id }
-            Text("${Repo.siteOfFloor(vt.floorId).name} - ${Repo.floor(vt.floorId).name} - ${vt.locationDesc}", style = MaterialTheme.typography.bodySmall)
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(list) { s ->
-                    val ad = Repo.adContents.firstOrNull { it.id == s.adContentId }
-                    Card(Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("#${s.playOrder} ${ad?.title ?: "-"}", fontWeight = FontWeight.Bold)
-                                Text("${ad?.advertiser ?: ""} - ${ad?.durationSec ?: 0} dtk", style = MaterialTheme.typography.bodySmall)
-                                Text("${s.startAt} - ${s.endAt}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            TextButton(onClick = { form = s }) { Text("Ubah") }
-                            TextButton(onClick = { Repo.deleteSchedule(s.id) }) { Text("Hapus") }
-                        }
-                    }
+    AppScaffold("Videotron & Jadwal", onBack) { pad ->
+        LazyColumn(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { Button(onClick = { adForm = AdContent(0, "", "", 10) }) { Text("Tambah video/foto") } }
+            items(Repo.adContents) { a ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${a.title} (${if (a.isImage) "foto" else "video"}, ${a.durationSec} dtk)", Modifier.weight(1f))
+                    TextButton(onClick = { adForm = a }) { Text("Ubah") }
+                    TextButton(onClick = { Repo.deleteAd(a.id) }) { Text("Hapus") }
                 }
-                if (list.isEmpty()) item { Text("Belum ada jadwal.") }
+            }
+            item {
+                ChipRow(Repo.videotrons, Repo.videotrons.firstOrNull { it.id == vtId }, { it.name }) { vtId = it.id }
+                Button(
+                    enabled = vtId != 0 && Repo.adContents.isNotEmpty(),
+                    onClick = { form = AdSchedule(0, vtId, Repo.adContents.first().id, "08:00", "22:00", list.size + 1) },
+                ) { Text("Tambah jadwal") }
+            }
+            items(list) { s ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("#${s.playOrder} ${Repo.adContents.firstOrNull { it.id == s.adContentId }?.title ?: "-"}, ${s.startAt}-${s.endAt}", Modifier.weight(1f))
+                    TextButton(onClick = { form = s }) { Text("Ubah") }
+                    TextButton(onClick = { Repo.deleteSchedule(s.id) }) { Text("Hapus") }
+                }
             }
         }
     }
     form?.let { initial ->
-        ScheduleFormDialog(initial, onDismiss = { form = null }) { saved -> Repo.saveSchedule(saved); form = null }
+        ScheduleFormDialog(initial, onDismiss = { form = null }) { Repo.saveSchedule(it); form = null }
+    }
+    adForm?.let { AdFormDialog(it, onDismiss = { adForm = null }) { saved -> Repo.saveAd(saved); adForm = null } }
+}
+
+@Composable
+private fun AdFormDialog(initial: AdContent, onDismiss: () -> Unit, onSave: (AdContent) -> Unit) {
+    var title by remember { mutableStateOf(initial.title) }
+    var url by remember { mutableStateOf(initial.videoUrl) }
+    var duration by remember { mutableStateOf(initial.durationSec.toString()) }
+    var image by remember { mutableStateOf(initial.isImage) }
+    var error by remember { mutableStateOf<String?>(null) }
+    FormDialog("Konten iklan", error, onDismiss, onSave = {
+        val d = duration.toIntOrNull()
+        if (title.isBlank() || !url.trim().startsWith("https://") || d == null || d < 1) error = "Isi judul, link https, dan durasi"
+        else onSave(initial.copy(title = title.trim(), videoUrl = url.trim(), durationSec = d, isImage = image))
+    }) {
+        OutlinedTextField(title, { title = it }, label = { Text("Judul") })
+        ChipRow(listOf(false, true), image, { if (it) "Foto" else "Video" }) { image = it }
+        OutlinedTextField(url, { url = it }, label = { Text("Link file (mp4/jpg/png)") })
+        OutlinedTextField(duration, { duration = it }, label = { Text("Durasi tayang (detik)") })
     }
 }
 
@@ -293,20 +309,19 @@ private fun ScheduleFormDialog(initial: AdSchedule, onDismiss: () -> Unit, onSav
         error = error,
         onDismiss = onDismiss,
         onSave = {
-            val s = parseDateTime(start)
-            val e = parseDateTime(end)
+            val s = parseTime(start)
+            val e = parseTime(end)
             when {
-                s == null || e == null -> error = "Format waktu: yyyy-MM-dd HH:mm (contoh 2026-12-17 08:00)"
-                e <= s -> error = "Waktu selesai harus setelah waktu mulai"
-                Repo.hasOverlap(initial.videotronId, s, e, initial.id) -> error = "Jadwal bentrok dengan jadwal lain di videotron ini"
+                s == null || e == null -> error = "Format jam: HH:mm (contoh 22:00)"
+                e == s -> error = "Jam mulai dan selesai tidak boleh sama"
                 else -> onSave(initial.copy(adContentId = adId, startAt = s, endAt = e, playOrder = order.toIntOrNull() ?: 1))
             }
         },
     ) {
         Text("Konten iklan", style = MaterialTheme.typography.labelMedium)
         ChipRow(Repo.adContents, Repo.adContents.firstOrNull { it.id == adId }, { it.title }) { adId = it.id }
-        OutlinedTextField(start, { start = it }, label = { Text("Mulai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(end, { end = it }, label = { Text("Selesai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(start, { start = it }, label = { Text("Mulai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(end, { end = it }, label = { Text("Selesai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(order, { order = it }, label = { Text("Urutan putar") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
 }
