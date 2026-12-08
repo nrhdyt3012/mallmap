@@ -30,6 +30,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,6 +59,9 @@ fun addHours(s: String, h: Int): String {
 }
 
 // ---------- Kerangka layar ----------
+/** Tidak null di halaman menu utama: tombol kiri atas membuka navigation drawer. */
+val LocalMenu = staticCompositionLocalOf<(() -> Unit)?> { null }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppScaffold(
@@ -71,7 +76,15 @@ fun AppScaffold(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    if (onBack != null) {
+                    val menu = LocalMenu.current
+                    if (menu != null) {
+                        IconButton(onClick = menu) {
+                            val color = MaterialTheme.colorScheme.onSurface
+                            Canvas(Modifier.size(20.dp)) {
+                                for (i in 1..3) drawLine(color, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4), 2.dp.toPx())
+                            }
+                        }
+                    } else if (onBack != null) {
                         TextButton(onClick = onBack) { Text("<") }
                     }
                 },

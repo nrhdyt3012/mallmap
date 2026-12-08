@@ -47,9 +47,9 @@ object Repo {
     )
     val videotrons = listOf(Videotron(1, 1, "Videotron Lantai 1 Timur", "Dekat pintu timur lantai 1", 950f, 230f))
     val adContents = listOf(
-        AdContent(1, "Promo Akhir Tahun", "Gramedia", 10),
-        AdContent(2, "Menu Burger Baru", "McDonald's", 15),
-        AdContent(3, "Diskon Perkakas", "Mr DIY", 10),
+        AdContent(1, "Promo Akhir Tahun", "Gramedia", 10, "https://www.w3schools.com/html/mov_bbb.mp4"),
+        AdContent(2, "Menu Burger Baru", "McDonald's", 15, "https://media.w3.org/2010/05/sintel/trailer.mp4"),
+        AdContent(3, "Diskon Perkakas", "Mr DIY", 10, "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"),
     )
 
     // Data yang bisa diubah admin

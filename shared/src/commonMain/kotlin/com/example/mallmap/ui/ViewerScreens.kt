@@ -32,31 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.example.mallmap.data.Category
 import com.example.mallmap.data.Repo
 import com.example.mallmap.data.RouteFinder
-import com.example.mallmap.data.Site
 import kotlin.math.roundToInt
-
-/** 1. Pilih lokasi (mal / rumah sakit / bandara). */
-@Composable
-fun SiteListScreen(onSite: (Site) -> Unit, onAdmin: () -> Unit) {
-    AppScaffold(
-        title = "Pilih Lokasi",
-        actions = { TextButton(onClick = onAdmin) { Text("Admin") } },
-    ) { pad ->
-        LazyColumn(
-            Modifier.padding(pad).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(Repo.sites) { s ->
-                Card(Modifier.fillMaxWidth().clickable { onSite(s) }) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(s.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${s.type} - ${s.address}", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
-}
 
 /** 2. Peta utama: denah per lantai + titik "Anda di sini". */
 @Composable

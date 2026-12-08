@@ -69,6 +69,9 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+        webMain.dependencies {
+            implementation("org.jetbrains.kotlinx:kotlinx-browser:0.5.0")
+        }
         jsMain.dependencies {
             implementation(libs.wrappers.browser)
         }

@@ -21,7 +21,7 @@ data class Event(
 
 data class Kiosk(val id: Int, val floorId: Int, val nodeId: Int, val name: String, val x: Float, val y: Float)
 data class Videotron(val id: Int, val floorId: Int, val name: String, val locationDesc: String, val x: Float, val y: Float)
-data class AdContent(val id: Int, val title: String, val advertiser: String, val durationSec: Int)
+data class AdContent(val id: Int, val title: String, val advertiser: String, val durationSec: Int, val videoUrl: String = "")
 data class AdSchedule(
     val id: Int, val videotronId: Int, val adContentId: Int,
     val startAt: String, val endAt: String, val playOrder: Int,

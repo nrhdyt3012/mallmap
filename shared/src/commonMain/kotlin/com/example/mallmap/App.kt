@@ -1,8 +1,6 @@
 package com.example.mallmap
 
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -19,17 +17,28 @@ import com.example.mallmap.ui.EventsScreen
 import com.example.mallmap.ui.MapScreen
 import com.example.mallmap.ui.RouteScreen
 import com.example.mallmap.ui.SearchScreen
-import com.example.mallmap.ui.SiteListScreen
+import com.example.mallmap.ui.HomeMapScreen
+import com.example.mallmap.ui.AllEventsScreen
+import com.example.mallmap.ui.VideotronScreen
+import com.example.mallmap.ui.LocalMenu
+import androidx.compose.material3.*
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.mallmap.ui.VenueDetailScreen
 
 /** Daftar layar. Navigasi memakai tumpukan sederhana (tanpa library) agar jalan sama di Android, iOS, dan web. */
 sealed class Screen {
-    data object Sites : Screen()
+    data object Home : Screen()
     data class MapScr(val siteId: Int) : Screen()
     data class SearchScr(val siteId: Int) : Screen()
     data class EventsScr(val siteId: Int) : Screen()
     data class VenueScr(val venueId: Int) : Screen()
     data class RouteScr(val venueId: Int) : Screen()
+    data object AllEvents : Screen()
+    data object Videotrons : Screen()
     data object AdminLogin : Screen()
     data object Admin : Screen()
     data object AdminVenues : Screen()
@@ -42,16 +51,46 @@ sealed class Screen {
 fun App() {
     MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
-            val stack = remember { mutableStateListOf<Screen>(Screen.Sites) }
+            val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
             var loggedIn by remember { mutableStateOf(false) }
             fun push(s: Screen) { stack.add(s) }
             fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
 
+            val drawer = rememberDrawerState(DrawerValue.Closed)
+            val scope = rememberCoroutineScope()
+            fun open(screen: Screen) {
+                stack.clear(); stack.add(screen)
+                scope.launch { drawer.close() }
+            }
+            val menu = listOf("Peta" to Screen.Home, "Event" to Screen.AllEvents, "Videotron" to Screen.Videotrons) +
+                if (loggedIn) listOf("Admin" to Screen.Admin) else emptyList()
+            val openMenu: (() -> Unit)? = if (stack.size == 1 && stack.last() != Screen.AdminLogin) {
+                { scope.launch { drawer.open() } }
+            } else null
+
+            ModalNavigationDrawer(
+                drawerState = drawer,
+                gesturesEnabled = drawer.isOpen,
+                drawerContent = {
+                    ModalDrawerSheet {
+                        Text("Interactive Mapping", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+                        menu.forEach { (label, screen) ->
+                            NavigationDrawerItem(label = { Text(label) }, selected = stack.first() == screen, onClick = { open(screen) })
+                        }
+                        if (!loggedIn) TextButton(onClick = { push(Screen.AdminLogin); scope.launch { drawer.close() } }) { Text("Masuk sebagai admin") }
+                    }
+                },
+            ) {
+            // Peta/video adalah elemen native yang bisa menutupi drawer, jadi disembunyikan saat drawer terbuka.
+            if (drawer.currentValue == DrawerValue.Closed && drawer.targetValue == DrawerValue.Closed) CompositionLocalProvider(LocalMenu provides openMenu) {
             when (val s = stack.last()) {
-                Screen.Sites -> SiteListScreen(
-                    onSite = { push(Screen.MapScr(it.id)) },
-                    onAdmin = { push(if (loggedIn) Screen.Admin else Screen.AdminLogin) },
+                Screen.Home -> HomeMapScreen(
+                    onFloorPlan = { push(Screen.MapScr(it)) },
+                    onVenue = { push(Screen.VenueScr(it)) },
+                    onVideotron = { push(Screen.Videotrons) },
                 )
+                Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
+                Screen.Videotrons -> VideotronScreen()
                 is Screen.MapScr -> MapScreen(
                     siteId = s.siteId, onBack = ::back,
                     onVenue = { push(Screen.VenueScr(it)) },
@@ -72,11 +111,13 @@ fun App() {
                     onVenues = { push(Screen.AdminVenues) },
                     onEvents = { push(Screen.AdminEvents) },
                     onVideotron = { push(Screen.AdminVideotron) },
-                    onLogout = { loggedIn = false; stack.clear(); push(Screen.Sites) },
+                    onLogout = { loggedIn = false; stack.clear(); push(Screen.Home) },
                 )
                 Screen.AdminVenues -> AdminVenuesScreen(::back)
                 Screen.AdminEvents -> AdminEventsScreen(::back)
                 Screen.AdminVideotron -> AdminVideotronScreen(::back)
+            }
+            }
             }
         }
     }
