@@ -22,7 +22,7 @@ actual fun HtmlView(html: String, modifier: Modifier, onMessage: (String) -> Uni
         WebElementView(
             factory = {
                 (document.createElement("iframe") as HTMLIFrameElement).apply {
-                    setAttribute("allow", "geolocation; autoplay; fullscreen")
+                    setAttribute("allow", "geolocation; autoplay; fullscreen; encrypted-media; picture-in-picture")
                     setAttribute("style", "border:0")
                     srcdoc = html
                 }

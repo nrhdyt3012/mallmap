@@ -11,6 +11,7 @@ actual fun HtmlView(html: String, modifier: Modifier, onMessage: (String) -> Uni
         AndroidView(modifier = modifier, factory = { context ->
             WebView(context).apply {
                 settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true // dibutuhkan embed YouTube
                 settings.mediaPlaybackRequiresUserGesture = false
                 webChromeClient = object : WebChromeClient() {
                     override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {

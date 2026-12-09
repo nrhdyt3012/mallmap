@@ -19,7 +19,7 @@ import com.example.mallmap.ui.MapsTheme
 import com.example.mallmap.ui.AdminVideotronScreen
 import com.example.mallmap.ui.EventsScreen
 import com.example.mallmap.ui.MapScreen
-import com.example.mallmap.ui.RouteScreen
+import com.example.mallmap.ui.AdminVenueFormScreen
 import com.example.mallmap.ui.SearchScreen
 import com.example.mallmap.ui.HomeMapScreen
 import com.example.mallmap.ui.AllEventsScreen
@@ -38,15 +38,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import com.example.mallmap.ui.VenueDetailScreen
+import com.example.mallmap.data.Repo
 
 /** Daftar layar. Navigasi memakai tumpukan sederhana (tanpa library) agar jalan sama di Android, iOS, dan web. */
 sealed class Screen {
     data object Home : Screen()
-    data class MapScr(val siteId: Int) : Screen()
+    data class MapScr(val siteId: Int, val venueId: Int = 0) : Screen() // venueId > 0: sorot venue di denah
     data class SearchScr(val siteId: Int) : Screen()
     data class EventsScr(val siteId: Int) : Screen()
     data class VenueScr(val venueId: Int) : Screen()
-    data class RouteScr(val venueId: Int) : Screen()
     data object AllEvents : Screen()
     data object Videotrons : Screen()
     data object AdminLogin : Screen()
@@ -54,6 +54,7 @@ sealed class Screen {
     data object AdminSites : Screen()
     data class AdminSiteForm(val siteId: Int) : Screen() // siteId 0 = tempat baru
     data object AdminVenues : Screen()
+    data class AdminVenueForm(val venueId: Int, val siteId: Int) : Screen() // venueId 0 = venue baru
     data object AdminEvents : Screen()
     data object AdminVideotron : Screen()
 }
@@ -116,15 +117,17 @@ fun App() {
                 Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
                 Screen.Videotrons -> VideotronScreen(::back)
                 is Screen.MapScr -> MapScreen(
-                    siteId = s.siteId, onBack = ::back,
+                    siteId = s.siteId, highlightVenueId = s.venueId, onBack = ::back,
                     onVenue = { push(Screen.VenueScr(it)) },
                     onSearch = { push(Screen.SearchScr(s.siteId)) },
                     onEvents = { push(Screen.EventsScr(s.siteId)) },
                 )
                 is Screen.SearchScr -> SearchScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
                 is Screen.EventsScr -> EventsScreen(s.siteId, ::back)
-                is Screen.VenueScr -> VenueDetailScreen(s.venueId, onBack = ::back, onRoute = { push(Screen.RouteScr(s.venueId)) })
-                is Screen.RouteScr -> RouteScreen(s.venueId, ::back)
+                is Screen.VenueScr -> VenueDetailScreen(
+                    s.venueId, onBack = ::back,
+                    onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },
+                )
                 Screen.AdminLogin -> AdminLoginScreen(onBack = ::back) {
                     loggedIn = true
                     stack.removeAt(stack.lastIndex)
@@ -140,7 +143,8 @@ fun App() {
                 )
                 Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
                 is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
-                Screen.AdminVenues -> AdminVenuesScreen(::back)
+                Screen.AdminVenues -> AdminVenuesScreen(::back) { vid, sid -> push(Screen.AdminVenueForm(vid, sid)) }
+                is Screen.AdminVenueForm -> AdminVenueFormScreen(s.venueId, s.siteId, onBack = ::back, onDone = ::back)
                 Screen.AdminEvents -> AdminEventsScreen(::back)
                 Screen.AdminVideotron -> AdminVideotronScreen(::back)
             }

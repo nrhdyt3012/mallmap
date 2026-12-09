@@ -40,11 +40,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mallmap.data.Floor
-import com.example.mallmap.data.Kiosk
-import com.example.mallmap.data.MapNode
-import com.example.mallmap.data.Repo
-import com.example.mallmap.data.Venue
 
 // ---------- Format tanggal ----------
 const val NOW_DEFAULT = "2026-12-17 10:00"
@@ -72,11 +67,12 @@ fun AppScaffold(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
     fab: @Composable () -> Unit = {},
+    showBar: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (showBar) TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
                     val menu = LocalMenu.current
@@ -145,72 +141,4 @@ fun ConfirmDialog(title: String, message: String, confirmLabel: String = "Hapus"
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
     )
-}
-
-// ---------- Denah ----------
-/**
- * Menggambar denah satu lantai: lorong (edge), venue (chip), kiosk (lingkaran merah), videotron (kotak),
- * dan garis rute bila ada. Koordinat data (px) diskalakan ke lebar layar.
- */
-@Composable
-fun MapCanvas(
-    floor: Floor,
-    kiosk: Kiosk?,
-    modifier: Modifier = Modifier,
-    route: List<MapNode> = emptyList(),
-    highlightVenueId: Int? = null,
-    onVenueClick: (Venue) -> Unit = {},
-) {
-    val corridor = MaterialTheme.colorScheme.outlineVariant
-    val routeColor = MaterialTheme.colorScheme.primary
-    val kioskColor = MaterialTheme.colorScheme.error
-    val vtColor = MaterialTheme.colorScheme.tertiary
-    val nodesById = Repo.nodesOfFloor(floor.id).associateBy { it.id }
-
-    BoxWithConstraints(
-        modifier
-            .fillMaxWidth()
-            .aspectRatio(floor.widthPx.toFloat() / floor.heightPx),
-    ) {
-        val s = maxWidth.value / floor.widthPx // dp per piksel denah
-
-        Canvas(Modifier.fillMaxSize()) {
-            val k = size.width / floor.widthPx
-            for (e in Repo.edgesOfFloor(floor.id)) {
-                val a = nodesById[e.fromNodeId] ?: continue
-                val b = nodesById[e.toNodeId] ?: continue
-                drawLine(corridor, Offset(a.x * k, a.y * k), Offset(b.x * k, b.y * k), strokeWidth = 28f, cap = StrokeCap.Round)
-            }
-            for ((a, b) in route.zipWithNext()) {
-                if (a.floorId == floor.id && b.floorId == floor.id) {
-                    drawLine(routeColor, Offset(a.x * k, a.y * k), Offset(b.x * k, b.y * k), strokeWidth = 12f, cap = StrokeCap.Round)
-                }
-            }
-            if (kiosk != null && kiosk.floorId == floor.id) {
-                drawCircle(kioskColor, radius = 18f, center = Offset(kiosk.x * k, kiosk.y * k))
-            }
-            for (vt in Repo.videotrons.filter { it.floorId == floor.id }) {
-                drawRect(vtColor, topLeft = Offset(vt.x * k - 14f, vt.y * k - 10f), size = Size(28f, 20f))
-            }
-        }
-
-        for (v in Repo.venues.filter { it.floorId == floor.id }) {
-            val selected = v.id == highlightVenueId
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier
-                    .offset(x = (v.x * s).dp - 28.dp, y = (v.y * s).dp - 10.dp)
-                    .clickable { onVenueClick(v) },
-            ) {
-                Text(
-                    v.name,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                )
-            }
-        }
-    }
 }

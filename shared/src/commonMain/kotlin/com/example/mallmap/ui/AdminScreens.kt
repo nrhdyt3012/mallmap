@@ -276,6 +276,7 @@ private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
     var floorId by remember(site.id) { mutableIntStateOf(floors.firstOrNull()?.id ?: 0) }
     val floor = floors.firstOrNull { it.id == floorId } ?: floors.firstOrNull()
     var floorToDelete by remember { mutableStateOf<Floor?>(null) }
+    var floorToEdit by remember { mutableStateOf<Floor?>(null) }
 
     SoftCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -298,8 +299,13 @@ private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
                         "${Repo.venues.count { it.floorId == f.id }} venue, ${boards.size} videotron",
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = { floorToEdit = f }) { Text("Atur denah") }
                     TextButton(onClick = { floorToDelete = f }) { Text("Hapus lantai", color = MaterialTheme.colorScheme.error) }
                 }
+                Text(
+                    if (f.planUrl.isBlank()) "Denah belum ditambahkan" else "Denah sudah ditambahkan",
+                    style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
+                )
                 boards.forEach { vt ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GlyphIcon(Glyph.Tv, MapsColors.Muted, Modifier.size(20.dp))
@@ -319,6 +325,9 @@ private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
             }
         }
     }
+    floorToEdit?.let { f ->
+        FloorFormDialog(f, onDismiss = { floorToEdit = null }) { saved -> Repo.saveFloor(saved); floorToEdit = null }
+    }
     floorToDelete?.let { f ->
         ConfirmDialog(
             "Hapus lantai?", "${f.name} beserta venue dan videotron di lantai ini akan ikut terhapus.",
@@ -327,23 +336,83 @@ private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
     }
 }
 
-/** Peta pemilih lokasi: ketuk peta atau cari nama tempat, lalu koordinat/nama/alamat dikirim ke form. */
+@Composable
+private fun FloorFormDialog(initial: Floor, onDismiss: () -> Unit, onSave: (Floor) -> Unit) {
+    var name by remember { mutableStateOf(initial.name) }
+    var url by remember { mutableStateOf(initial.planUrl) }
+    var error by remember { mutableStateOf<String?>(null) }
+    FormDialog("Atur Lantai & Denah", error, onDismiss, onSave = {
+        val u = url.trim()
+        when {
+            name.isBlank() -> error = "Nama lantai wajib diisi"
+            u.isNotEmpty() && !u.startsWith("https://") -> error = "Link denah harus diawali https://"
+            else -> onSave(initial.copy(name = name.trim(), planUrl = u))
+        }
+    }) {
+        OutlinedTextField(name, { name = it }, label = { Text("Nama lantai") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(url, { url = it }, label = { Text("Link gambar denah (png/jpg/svg)") }, modifier = Modifier.fillMaxWidth())
+        Text(
+            "Denah berupa gambar statis. Kosongkan bila belum ada. Pin venue disimpan sebagai pecahan dari gambar, jadi tetap pas bila gambar diganti dengan rasio yang sama.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+/**
+ * Peta pemilih lokasi untuk form tempat:
+ * - kotak cari dengan saran langsung saat mengetik (Photon/OSM), diurutkan dari yang terdekat dengan posisi
+ *   pengguna; bila lokasi belum aktif dipakai pusat Surabaya;
+ * - tombol "Lokasi saya";
+ * - ketuk peta untuk memilih titik.
+ * Hasil dikirim ke form sebagai "pick:lat|lng|nama|alamat".
+ */
 private fun pickerHtml(lat: Double, lng: Double, zoom: Int, hasMarker: Boolean): String =
-    """<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
+    """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#m{height:100%;margin:0}#f{position:absolute;z-index:999;top:10px;left:10px;right:10px;display:flex;gap:4px}#q{flex:1;min-width:0;padding:10px;border:1px solid #999;border-radius:8px;font:14px sans-serif}#f button{padding:10px 14px;background:#1a73e8;color:#fff;border:0;border-radius:8px}</style>
-<div id="m"></div><form id="f" onsubmit="find();return false"><input id="q" placeholder="Cari tempat, mis. RS Soetomo"><button>Cari</button></form>
+<style>html,body,#m{height:100%;margin:0}
+#f{position:absolute;z-index:999;top:10px;left:10px;right:10px;font:14px sans-serif}
+#q{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid #999;border-radius:8px;font:14px sans-serif}
+#r{background:#fff;color:#111;border-radius:8px;margin-top:4px;max-height:45vh;overflow:auto;box-shadow:0 2px 8px #0004;display:none;padding:8px 12px}
+#r div{padding:8px 0;border-bottom:1px solid #eee;cursor:pointer}#r b{display:block}#r small{color:#666}
+#loc{position:absolute;z-index:999;right:10px;bottom:24px;padding:10px 12px;background:#fff;color:#111;border:1px solid #999;border-radius:8px;font:13px sans-serif}
+#s{position:absolute;z-index:999;left:10px;bottom:24px;max-width:55%;background:#fff;color:#111;padding:6px 10px;border-radius:8px;font:12px sans-serif;display:none}</style>
+<div id="m"></div>
+<div id="f"><input id="q" placeholder="Cari tempat, mis. bandara" autocomplete="off"><div id="r"></div></div>
+<div id="s"></div><button id="loc" onclick="locate()">Lokasi saya</button>
 <script>
+function g(i){return document.getElementById(i)}
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
-var map=L.map('m').setView([$lat,$lng],$zoom),pin,N='https://nominatim.openstreetmap.org/';
+var map=L.map('m').setView([$lat,$lng],$zoom),pin,me,pos=null,seq=0,tm=null,
+N='https://nominatim.openstreetmap.org/',PH='https://photon.komoot.io/api/',SBY=[-7.2575,112.7521];
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+function say(t){var s=g('s');s.textContent=t;s.style.display=t?'block':'none'}
 function setPin(a,b){if(pin)pin.setLatLng([a,b]);else pin=L.marker([a,b]).addTo(map)}
-function place(d){if(!d.lat)return;var a=+d.lat,b=+d.lon;setPin(a,b);map.setView([a,b],17);
-send('pick:'+a+'|'+b+'|'+(d.name||d.display_name.split(',')[0]).split('|').join(' ')+'|'+d.display_name.split('|').join(' '))}
-function find(){fetch(N+'search?format=jsonv2&limit=1&q='+encodeURIComponent(document.getElementById('q').value)).then(r=>r.json()).then(d=>{if(d[0])place(d[0])}).catch(()=>{})}
-map.on('click',function(e){setPin(e.latlng.lat,e.latlng.lng);
-fetch(N+'reverse?format=jsonv2&lat='+e.latlng.lat+'&lon='+e.latlng.lng).then(r=>r.json()).then(place).catch(()=>send('pick:'+e.latlng.lat+'|'+e.latlng.lng+'||'))});
+function dot(){if(!pos)return;if(me)me.setLatLng(pos);else me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
+function ref(){return pos||SBY}
+function km(a,b,c,d){var r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)*Math.sin(y/2);return 12742*Math.asin(Math.sqrt(h))}
+function choose(a,b,name,addr){setPin(a,b);map.setView([a,b],17);g('r').style.display='none';
+send('pick:'+a+'|'+b+'|'+name.split('|').join(' ')+'|'+addr.split('|').join(' '))}
+function place(d){if(!d||!d.lat)return;choose(+d.lat,+d.lon,d.name||d.display_name.split(',')[0],d.display_name)}
+function pickAt(a,b){setPin(a,b);fetch(N+'reverse?format=jsonv2&lat='+a+'&lon='+b).then(function(r){return r.json()}).then(place).catch(function(){send('pick:'+a+'|'+b+'||')})}
+map.on('click',function(e){g('r').style.display='none';pickAt(e.latlng.lat,e.latlng.lng)});
+function label(p){return [p.street&&(p.street+(p.housenumber?' '+p.housenumber:'')),p.district,p.locality,p.city,p.state].filter(Boolean).join(', ')}
+function search(){var v=g('q').value.trim(),r=g('r');if(v.length<2){r.style.display='none';return}
+var n=++seq,c=ref();
+fetch(PH+'?q='+encodeURIComponent(v)+'&limit=10&lat='+c[0]+'&lon='+c[1]).then(function(x){return x.json()}).then(function(d){if(n!=seq)return;
+var rows=(d.features||[]).map(function(f){var p=f.properties,co=f.geometry.coordinates;return{n:p.name||p.street||v,s:label(p),a:co[1],b:co[0],k:km(c[0],c[1],co[1],co[0])}}).sort(function(x,y){return x.k-y.k}).slice(0,6);
+r.textContent='';r.style.display='block';
+if(!rows.length){r.textContent='Tidak ditemukan';return}
+rows.forEach(function(o){var e=document.createElement('div'),bb=document.createElement('b'),sm=document.createElement('small');
+bb.textContent=o.n;sm.textContent=(o.k<1?'kurang dari 1':Math.round(o.k))+' km'+(o.s?' - '+o.s:'');e.appendChild(bb);e.appendChild(sm);
+e.onclick=function(){g('q').value=o.n;choose(o.a,o.b,o.n,[o.n,o.s].filter(Boolean).join(', '))};r.appendChild(e)})
+}).catch(function(){if(n==seq){r.textContent='Pencarian gagal';r.style.display='block'}})}
+g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(search,300)};
+g('q').onkeydown=function(e){if(e.key==='Enter'){var f=g('r').firstChild;if(f&&f.onclick)f.onclick()}};
+function locate(){if(!navigator.geolocation)return say('Lokasi tidak didukung perangkat ini');say('Mencari lokasi...');
+navigator.geolocation.getCurrentPosition(function(x){say('');pos=[x.coords.latitude,x.coords.longitude];dot();map.setView(pos,17);pickAt(pos[0],pos[1])},
+function(){say('Lokasi tidak tersedia. Izinkan akses lokasi.')},{enableHighAccuracy:true,timeout:15000})}
+if(navigator.geolocation)navigator.geolocation.getCurrentPosition(function(x){pos=[x.coords.latitude,x.coords.longitude];dot()},function(){},{timeout:8000});
 ${if (hasMarker) "setPin($lat,$lng);" else ""}
 </script>"""
 
@@ -419,18 +488,14 @@ fun AdminSiteFormScreen(siteId: Int, onBack: () -> Unit, onDone: () -> Unit) {
 
 // ======================= Venue =======================
 @Composable
-fun AdminVenuesScreen(onBack: () -> Unit) {
+fun AdminVenuesScreen(onBack: () -> Unit, onEdit: (venueId: Int, siteId: Int) -> Unit) {
     var siteId by remember { mutableIntStateOf(Repo.sites.firstOrNull()?.id ?: 0) }
-    var form by remember { mutableStateOf<Venue?>(null) }
     val floors = Repo.floorsOf(siteId)
     val venues = Repo.venuesOfSite(siteId)
     AppScaffold(
         "Kelola Venue", onBack,
         fab = {
-            if (floors.isNotEmpty()) FloatingActionButton(onClick = {
-                val f = floors.first()
-                form = Venue(0, f.id, Repo.categories.first().id, Repo.nodesOfFloor(f.id).first().id, "", "", 0f, 0f, "left", false)
-            }) { GlyphIcon(Glyph.Plus, Color.White) }
+            if (floors.isNotEmpty()) FloatingActionButton(onClick = { onEdit(0, siteId) }) { GlyphIcon(Glyph.Plus, Color.White) }
         },
     ) { pad ->
         LazyColumn(
@@ -450,11 +515,11 @@ fun AdminVenuesScreen(onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(v.name, fontWeight = FontWeight.Bold)
                             Text(
-                                "${Repo.floor(v.floorId).name} - ${Repo.category(v.categoryId)?.name ?: "-"}",
+                                "${Repo.floor(v.floorId).name} - ${Repo.category(v.categoryId)?.name ?: "-"}" + if (v.hasPin) "" else " - belum ada pin",
                                 style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
                             )
                         }
-                        TextButton(onClick = { form = v }) { Text("Ubah") }
+                        TextButton(onClick = { onEdit(v.id, siteId) }) { Text("Ubah") }
                         TextButton(onClick = { Repo.deleteVenue(v.id) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
                     }
                 }
@@ -462,61 +527,87 @@ fun AdminVenuesScreen(onBack: () -> Unit) {
             item { Spacer(Modifier.height(72.dp)) }
         }
     }
-    form?.let { initial ->
-        VenueFormDialog(initial, onDismiss = { form = null }) { saved -> Repo.saveVenue(saved); form = null }
-    }
 }
 
+/**
+ * Form venue (tambah/ubah). Isian wajib hanya nama + lantai + kategori. Posisi di denah opsional:
+ * cukup ketuk denah untuk menaruh pin (tanpa memilih lorong/node atau sisi kiri-kanan).
+ */
 @Composable
-private fun VenueFormDialog(initial: Venue, onDismiss: () -> Unit, onSave: (Venue) -> Unit) {
+fun AdminVenueFormScreen(venueId: Int, siteId: Int, onBack: () -> Unit, onDone: () -> Unit) {
+    val siteFloors = Repo.floorsOf(siteId)
+    val initial = remember {
+        Repo.venue(venueId) ?: Venue(0, siteFloors.first().id, Repo.categories.first().id, "", "")
+    }
     var name by remember { mutableStateOf(initial.name) }
     var desc by remember { mutableStateOf(initial.description) }
     var floorId by remember { mutableIntStateOf(initial.floorId) }
     var categoryId by remember { mutableIntStateOf(initial.categoryId) }
-    var nodeId by remember { mutableIntStateOf(initial.nodeId) }
-    var side by remember { mutableStateOf(initial.side) }
-    var landmark by remember { mutableStateOf(initial.isLandmark) }
+    var x by remember { mutableStateOf(initial.x) }
+    var y by remember { mutableStateOf(initial.y) }
     var error by remember { mutableStateOf<String?>(null) }
-    val siteFloors = Repo.floorsOf(Repo.siteOfFloor(initial.floorId).id)
 
-    FormDialog(
-        title = if (initial.id == 0) "Tambah Venue" else "Ubah Venue",
-        error = error,
-        onDismiss = onDismiss,
-        onSave = {
-            val node = Repo.nodes.firstOrNull { it.id == nodeId }
-            when {
-                name.isBlank() -> error = "Nama wajib diisi"
-                node == null -> error = "Pilih node lorong terdekat"
-                else -> {
-                    val dy = when (side) { "left" -> -50f; "right" -> 50f; else -> -120f }
-                    onSave(
-                        initial.copy(
-                            floorId = floorId, categoryId = categoryId, nodeId = nodeId,
-                            name = name.trim(), description = desc.trim(),
-                            x = node.x, y = node.y + dy, side = side, isLandmark = landmark,
-                        ),
+    val plan = Repo.floor(floorId).planUrl
+    // Peta hanya dimuat ulang saat lantai berganti; pin yang baru diketuk tidak ikut (supaya zoom tidak reset).
+    val html = remember(floorId, plan) {
+        planHtml(plan, emptyList(), pickMode = true, pickX = if (floorId == initial.floorId) initial.x else -1f, pickY = if (floorId == initial.floorId) initial.y else -1f)
+    }
+    val onMessage: (String) -> Unit = remember {
+        { m ->
+            if (m.startsWith("pin:")) {
+                val p = m.removePrefix("pin:").split("|")
+                val px = p.getOrNull(0)?.toFloatOrNull()
+                val py = p.getOrNull(1)?.toFloatOrNull()
+                if (px != null && py != null) { x = px; y = py }
+            }
+        }
+    }
+
+    fun save() {
+        if (name.isBlank()) { error = "Nama venue wajib diisi"; return }
+        Repo.saveVenue(initial.copy(floorId = floorId, categoryId = categoryId, name = name.trim(), description = desc.trim(), x = x, y = y))
+        onDone()
+    }
+
+    val map: @Composable (Modifier) -> Unit = { modifier ->
+        if (plan.isBlank()) Box(modifier.background(MapsColors.Canvas).padding(16.dp), contentAlignment = Alignment.Center) {
+            Text("${Repo.floor(floorId).name} belum punya denah. Tambahkan di Kelola Tempat / Situs agar pin bisa ditaruh. Venue tetap bisa disimpan tanpa pin.", color = MapsColors.Muted)
+        } else HtmlView(html, modifier, onMessage)
+    }
+    val form: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(name, { name = it; error = null }, label = { Text("Nama venue") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text("Lantai", style = MaterialTheme.typography.labelMedium)
+            ChipRow(siteFloors, siteFloors.firstOrNull { it.id == floorId }, { it.name }) {
+                if (it.id != floorId) { floorId = it.id; x = -1f; y = -1f }
+            }
+            Text("Kategori", style = MaterialTheme.typography.labelMedium)
+            ChipRow(Repo.categories, Repo.category(categoryId), { it.name }) { categoryId = it.id }
+            OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi (opsional)") }, modifier = Modifier.fillMaxWidth())
+            if (plan.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (x in 0f..1f && y in 0f..1f) "Pin sudah ditaruh di denah." else "Ketuk denah untuk menaruh pin (opsional).",
+                        style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted, modifier = Modifier.weight(1f),
                     )
+                    if (x in 0f..1f) TextButton(onClick = { x = -1f; y = -1f }) { Text("Hapus pin") }
                 }
             }
-        },
-    ) {
-        OutlinedTextField(name, { name = it }, label = { Text("Nama venue") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
-        Text("Lantai", style = MaterialTheme.typography.labelMedium)
-        ChipRow(siteFloors, siteFloors.firstOrNull { it.id == floorId }, { it.name }) {
-            floorId = it.id
-            nodeId = Repo.nodesOfFloor(it.id).firstOrNull()?.id ?: 0
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            Button(onClick = { save() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
+                Text(if (initial.id == 0) "Simpan venue" else "Simpan perubahan")
+            }
         }
-        Text("Kategori", style = MaterialTheme.typography.labelMedium)
-        ChipRow(Repo.categories, Repo.category(categoryId), { it.name }) { categoryId = it.id }
-        Text("Node lorong terdekat", style = MaterialTheme.typography.labelMedium)
-        ChipRow(Repo.nodesOfFloor(floorId), Repo.nodes.firstOrNull { it.id == nodeId }, { "Node ${it.id}" }) { nodeId = it.id }
-        Text("Posisi terhadap lorong", style = MaterialTheme.typography.labelMedium)
-        ChipRow(listOf("left", "right", "both"), side, { if (it == "left") "Kiri" else if (it == "right") "Kanan" else "Kedua sisi" }) { side = it }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(landmark, { landmark = it })
-            Text("  Venue patokan (landmark)")
+    }
+    AppScaffold(if (initial.id == 0) "Tambah Venue" else "Ubah Venue", onBack) { pad ->
+        BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
+            if (maxWidth > maxHeight) Row {
+                map(Modifier.weight(1f).fillMaxHeight())
+                form(Modifier.weight(1f).fillMaxHeight())
+            } else Column {
+                map(Modifier.weight(1f).fillMaxWidth())
+                form(Modifier.weight(1f).fillMaxWidth())
+            }
         }
     }
 }
@@ -641,10 +732,10 @@ fun AdminVideotronScreen(onBack: () -> Unit) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     val ads = b.schedules.mapNotNull { s -> Repo.adContents.firstOrNull { it.id == s.adContentId } }
                                     ads.forEachIndexed { i, a ->
-                                        Text("${i + 1}. ${a.title} (${a.advertiser.ifBlank { "-" }}, ${a.durationSec} dtk)")
+                                        Text("${i + 1}. ${a.title} (${a.advertiser.ifBlank { "-" }}, ${a.durationLabel()})")
                                     }
                                     Text(
-                                        "Satu putaran ${loopSeconds(ads.map { it.durationSec })} dtk, berulang sampai ${b.end}",
+                                        "Satu putaran paling lama ${loopSeconds(ads.map { it.durationSec })} dtk, berulang sampai ${b.end}",
                                         style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
                                     )
                                     Row {
@@ -656,14 +747,14 @@ fun AdminVideotronScreen(onBack: () -> Unit) {
                         }
                     }
                 } else {
-                    item { Button(onClick = { adForm = AdContent(0, "", "", 10) }) { Text("+ Tambah video/foto") } }
+                    item { Button(onClick = { adForm = AdContent(0, "", "", DEFAULT_MAX_PLAY_SECONDS) }) { Text("+ Tambah video/foto") } }
                     items(Repo.adContents.toList()) { a ->
-                        SoftCard(Modifier.fillMaxWidth()) {
+                    SoftCard(Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(a.title, fontWeight = FontWeight.Bold)
                                     Text(
-                                        "${a.advertiser.ifBlank { "-" }} - ${if (a.isImage) "foto" else "video"} - ${a.durationSec} dtk",
+                                        "${a.advertiser.ifBlank { "-" }} - ${mediaKindOf(a.videoUrl, a.isImage).label} - ${a.durationLabel()}",
                                         style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
                                     )
                                 }
@@ -696,16 +787,33 @@ private fun AdFormDialog(initial: AdContent, onDismiss: () -> Unit, onSave: (AdC
     var duration by remember { mutableStateOf(initial.durationSec.toString()) }
     var image by remember { mutableStateOf(initial.isImage) }
     var error by remember { mutableStateOf<String?>(null) }
+    val kind = mediaKindOf(url, image)
     FormDialog(if (initial.id == 0) "Tambah Konten" else "Ubah Konten", error, onDismiss, onSave = {
         val d = duration.toIntOrNull()
-        if (title.isBlank() || !url.trim().startsWith("https://") || d == null || d < 1) error = "Isi judul, link https, dan durasi"
-        else onSave(initial.copy(title = title.trim(), advertiser = advertiser.trim(), videoUrl = url.trim(), durationSec = d, isImage = image))
+        when {
+            title.isBlank() || !url.trim().startsWith("https://") -> error = "Isi judul dan link https"
+            d == null || d < 1 || d > MAX_PLAY_SECONDS -> error = "Durasi harus 1 sampai $MAX_PLAY_SECONDS detik"
+            else -> onSave(initial.copy(title = title.trim(), advertiser = advertiser.trim(), videoUrl = url.trim(), durationSec = d, isImage = image))
+        }
     }) {
         OutlinedTextField(title, { title = it }, label = { Text("Judul") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(advertiser, { advertiser = it }, label = { Text("Pengiklan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        ChipRow(listOf(false, true), image, { if (it) "Foto" else "Video" }) { image = it }
-        OutlinedTextField(url, { url = it }, label = { Text("Link file (mp4/jpg/png)") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(duration, { duration = it }, label = { Text("Durasi tayang (detik)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            url, { url = it }, label = { Text("Link konten (YouTube, mp4, mp3, foto)") },
+            supportingText = { Text(if (url.isBlank()) "Tempel link YouTube, file mp4/mp3, atau gambar" else "Terdeteksi: ${kind.label}") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(image, { image = it })
+            Text("  Paksa sebagai foto (bila link foto tanpa ekstensi)", style = MaterialTheme.typography.bodySmall)
+        }
+        OutlinedTextField(
+            duration, { duration = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text(if (kind == MediaKind.IMAGE) "Durasi tampil foto (detik)" else "Batas maksimal tayang (detik)") },
+            supportingText = {
+                Text(if (kind == MediaKind.IMAGE) "Foto ditampilkan selama ini" else "Diputar sampai selesai, paling lama sebanyak ini (maks. $MAX_PLAY_SECONDS)")
+            },
+        )
     }
 }
 
@@ -740,11 +848,11 @@ private fun BlockFormDialog(videotronId: Int, old: ScheduleBlock?, onDismiss: ()
             FilterChip(
                 selected = idx >= 0,
                 onClick = { selected = if (idx >= 0) selected - a.id else selected + a.id },
-                label = { Text((if (idx >= 0) "${idx + 1}. " else "") + "${a.title} (${a.durationSec} dtk)") },
-            )
+                label = { Text((if (idx >= 0) "${idx + 1}. " else "") + "${a.title} (${a.durationLabel()})") },
+                )
         }
         Text(
-            "Satu putaran playlist: ${loopSeconds(selected.mapNotNull { id -> Repo.adContents.firstOrNull { it.id == id }?.durationSec })} dtk",
+            "Satu putaran playlist paling lama: ${loopSeconds(selected.mapNotNull { id -> Repo.adContents.firstOrNull { it.id == id }?.durationSec })} dtk",
             style = MaterialTheme.typography.bodySmall,
         )
     }

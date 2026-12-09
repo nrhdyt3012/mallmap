@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,13 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.mallmap.data.Category
 import com.example.mallmap.data.Repo
-import com.example.mallmap.data.RouteFinder
-import kotlin.math.roundToInt
 
-/** 2. Peta utama: denah per lantai + titik "Anda di sini". */
+/** 2. Denah statis per lantai: pilih lantai, lalu cubit/geser denah dan ketuk pin venue. */
 @Composable
 fun MapScreen(
     siteId: Int,
+    highlightVenueId: Int,
     onBack: () -> Unit,
     onVenue: (Int) -> Unit,
     onSearch: () -> Unit,
@@ -45,17 +45,32 @@ fun MapScreen(
 ) {
     val site = Repo.sites.first { it.id == siteId }
     val floors = Repo.floorsOf(siteId)
-    val kiosk = Repo.kioskOf(siteId)
-    var floorIdx by remember { mutableIntStateOf(floors.indexOfFirst { it.id == kiosk?.floorId }.coerceAtLeast(0)) }
+    val startFloor = floors.indexOfFirst { it.id == Repo.venue(highlightVenueId)?.floorId }.coerceAtLeast(0)
+    var floorIdx by remember { mutableIntStateOf(startFloor) }
 
     AppScaffold(title = site.name, onBack = onBack) { pad ->
-        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TabRow(selectedTabIndex = floorIdx) {
-                floors.forEachIndexed { i, f -> Tab(selected = i == floorIdx, onClick = { floorIdx = i }, text = { Text(f.name) }) }
+        if (floors.isEmpty()) {
+            Text("Tempat ini belum punya lantai.", Modifier.padding(pad).padding(16.dp))
+            return@AppScaffold
+        }
+        val idx = floorIdx.coerceIn(0, floors.lastIndex)
+        val floor = floors[idx]
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            TabRow(selectedTabIndex = idx) {
+                floors.forEachIndexed { i, f -> Tab(selected = i == idx, onClick = { floorIdx = i }, text = { Text(f.name) }) }
             }
-            MapCanvas(floors[floorIdx], kiosk, onVenueClick = { onVenue(it.id) })
-            Text("Titik merah = Anda di sini, kotak = videotron. Ketuk nama venue untuk detail.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (floor.planUrl.isBlank()) {
+                Text(
+                    "Denah ${floor.name} belum ditambahkan. Admin bisa menambahkannya di Kelola Tempat / Situs.",
+                    Modifier.weight(1f).padding(16.dp),
+                )
+            } else {
+                HtmlView(
+                    planHtml(floor.planUrl, Repo.venues.filter { it.floorId == floor.id }, highlightVenueId),
+                    Modifier.weight(1f).fillMaxWidth(),
+                ) { m -> if (m.startsWith("venue:")) m.removePrefix("venue:").toIntOrNull()?.let(onVenue) }
+            }
+            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onSearch) { Text("Cari Venue") }
                 OutlinedButton(onClick = onEvents) { Text("Event") }
             }
@@ -90,9 +105,9 @@ fun SearchScreen(siteId: Int, onBack: () -> Unit, onVenue: (Int) -> Unit) {
     }
 }
 
-/** 4. Detail venue + event + tombol rute. */
+/** 4. Detail venue + event + tombol lihat di denah. */
 @Composable
-fun VenueDetailScreen(venueId: Int, onBack: () -> Unit, onRoute: () -> Unit) {
+fun VenueDetailScreen(venueId: Int, onBack: () -> Unit, onMap: () -> Unit) {
     val v = Repo.venue(venueId)
     AppScaffold(title = v?.name ?: "Venue", onBack = onBack) { pad ->
         if (v == null) { Text("Venue tidak ditemukan.", Modifier.padding(pad).padding(16.dp)); return@AppScaffold }
@@ -100,7 +115,10 @@ fun VenueDetailScreen(venueId: Int, onBack: () -> Unit, onRoute: () -> Unit) {
         Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${Repo.floor(v.floorId).name} - ${Repo.category(v.categoryId)?.name ?: "-"}", style = MaterialTheme.typography.labelLarge)
             Text(v.description)
-            Button(onClick = onRoute, modifier = Modifier.fillMaxWidth()) { Text("Tunjukkan rute") }
+            Button(
+                onClick = onMap, modifier = Modifier.fillMaxWidth(),
+                enabled = Repo.floor(v.floorId).planUrl.isNotBlank(),
+            ) { Text(if (v.hasPin) "Lihat di denah" else "Buka denah lantai") }
             Text("Event di sini", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             if (events.isEmpty()) Text("Belum ada event.")
             events.forEach { e ->
@@ -112,40 +130,6 @@ fun VenueDetailScreen(venueId: Int, onBack: () -> Unit, onRoute: () -> Unit) {
                     }
                 }
             }
-        }
-    }
-}
-
-/** 5. Rute dari kiosk ke venue: denah bergaris + petunjuk patokan. */
-@Composable
-fun RouteScreen(venueId: Int, onBack: () -> Unit) {
-    val v = Repo.venue(venueId)
-    if (v == null) { AppScaffold("Rute", onBack) { Text("Venue tidak ditemukan.", Modifier.padding(it).padding(16.dp)) }; return }
-    val site = Repo.siteOfFloor(v.floorId)
-    val kiosk = Repo.kioskOf(site.id)
-    val result = remember(venueId) { kiosk?.let { RouteFinder.find(it, v) } }
-
-    AppScaffold(title = "Rute ke ${v.name}", onBack = onBack) { pad ->
-        if (result == null || kiosk == null) {
-            Text("Rute belum tersedia untuk venue ini.", Modifier.padding(pad).padding(16.dp)); return@AppScaffold
-        }
-        val floorIds = result.path.map { it.floorId }.distinct()
-        var tab by remember { mutableIntStateOf(0) }
-        Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("~ ${result.distanceM.roundToInt()} m - sekitar ${result.minutes} menit jalan", fontWeight = FontWeight.Bold)
-                    if (result.passed.isNotEmpty()) Text("Melewati ${result.passed.size} venue", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            if (floorIds.size > 1) {
-                TabRow(selectedTabIndex = tab) {
-                    floorIds.forEachIndexed { i, id -> Tab(selected = i == tab, onClick = { tab = i }, text = { Text(Repo.floor(id).name) }) }
-                }
-            }
-            MapCanvas(Repo.floor(floorIds[tab]), kiosk, route = result.path, highlightVenueId = v.id)
-            Text("Petunjuk", style = MaterialTheme.typography.titleMedium)
-            result.steps.forEachIndexed { i, s -> Text("${i + 1}. $s") }
         }
     }
 }
