@@ -11,7 +11,11 @@ import androidx.compose.ui.Modifier
 import com.example.mallmap.ui.AdminDashboardScreen
 import com.example.mallmap.ui.AdminEventsScreen
 import com.example.mallmap.ui.AdminLoginScreen
+import com.example.mallmap.ui.AdminSiteFormScreen
+import com.example.mallmap.ui.AdminSitesScreen
 import com.example.mallmap.ui.AdminVenuesScreen
+import com.example.mallmap.ui.MapsColors
+import com.example.mallmap.ui.MapsTheme
 import com.example.mallmap.ui.AdminVideotronScreen
 import com.example.mallmap.ui.EventsScreen
 import com.example.mallmap.ui.MapScreen
@@ -24,7 +28,13 @@ import com.example.mallmap.ui.LocalMenu
 import androidx.compose.material3.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import com.example.mallmap.ui.VenueDetailScreen
@@ -41,6 +51,8 @@ sealed class Screen {
     data object Videotrons : Screen()
     data object AdminLogin : Screen()
     data object Admin : Screen()
+    data object AdminSites : Screen()
+    data class AdminSiteForm(val siteId: Int) : Screen() // siteId 0 = tempat baru
     data object AdminVenues : Screen()
     data object AdminEvents : Screen()
     data object AdminVideotron : Screen()
@@ -49,7 +61,7 @@ sealed class Screen {
 /** Titik masuk bersama untuk semua platform. Android, iOS, dan web cukup memanggil App(). */
 @Composable
 fun App() {
-    MaterialTheme {
+    MapsTheme {
         Surface(Modifier.fillMaxSize()) {
             val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
             var loggedIn by remember { mutableStateOf(false) }
@@ -73,11 +85,23 @@ fun App() {
                 gesturesEnabled = drawer.isOpen,
                 drawerContent = {
                     ModalDrawerSheet {
-                        Text("Interactive Mapping", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark)))
+                                .padding(20.dp),
+                        ) {
+                            Column {
+                                Text("Interactive Mapping", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                                Text("Peta, event, dan videotron", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         menu.forEach { (label, screen) ->
                             NavigationDrawerItem(label = { Text(label) }, selected = stack.first() == screen, onClick = { open(screen) })
                         }
-                        if (!loggedIn) TextButton(onClick = { push(Screen.AdminLogin); scope.launch { drawer.close() } }) { Text("Masuk sebagai admin") }
+                        if (!loggedIn) NavigationDrawerItem(
+                            label = { Text("Masuk sebagai admin") }, selected = false,
+                            onClick = { push(Screen.AdminLogin); scope.launch { drawer.close() } },
+                        )
                     }
                 },
             ) {
@@ -85,8 +109,6 @@ fun App() {
             if (drawer.currentValue == DrawerValue.Closed && drawer.targetValue == DrawerValue.Closed) CompositionLocalProvider(LocalMenu provides openMenu) {
             when (val s = stack.last()) {
                 Screen.Home -> HomeMapScreen(
-                    isAdmin = loggedIn,
-                    onVenues = { push(Screen.AdminVenues) },
                     onFloorPlan = { push(Screen.MapScr(it)) },
                     onVenue = { push(Screen.VenueScr(it)) },
                     onVideotron = { push(Screen.Videotrons) },
@@ -110,11 +132,14 @@ fun App() {
                 }
                 Screen.Admin -> AdminDashboardScreen(
                     onBack = ::back,
+                    onSites = { push(Screen.AdminSites) },
                     onVenues = { push(Screen.AdminVenues) },
                     onEvents = { push(Screen.AdminEvents) },
                     onVideotron = { push(Screen.AdminVideotron) },
                     onLogout = { loggedIn = false; stack.clear(); push(Screen.Home) },
                 )
+                Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
+                is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
                 Screen.AdminVenues -> AdminVenuesScreen(::back)
                 Screen.AdminEvents -> AdminEventsScreen(::back)
                 Screen.AdminVideotron -> AdminVideotronScreen(::back)

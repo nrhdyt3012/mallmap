@@ -1,0 +1,1484 @@
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/App.kt b/shared/src/commonMain/kotlin/com/example/mallmap/App.kt
+index d70b736..c585770 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/App.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/App.kt
+@@ -11,7 +11,11 @@ import androidx.compose.ui.Modifier
+ import com.example.mallmap.ui.AdminDashboardScreen
+ import com.example.mallmap.ui.AdminEventsScreen
+ import com.example.mallmap.ui.AdminLoginScreen
++import com.example.mallmap.ui.AdminSiteFormScreen
++import com.example.mallmap.ui.AdminSitesScreen
+ import com.example.mallmap.ui.AdminVenuesScreen
++import com.example.mallmap.ui.MapsColors
++import com.example.mallmap.ui.MapsTheme
+ import com.example.mallmap.ui.AdminVideotronScreen
+ import com.example.mallmap.ui.EventsScreen
+ import com.example.mallmap.ui.MapScreen
+@@ -24,7 +28,13 @@ import com.example.mallmap.ui.LocalMenu
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.CompositionLocalProvider
+ import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.padding
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.unit.dp
+ import kotlinx.coroutines.launch
+ import com.example.mallmap.ui.VenueDetailScreen
+@@ -41,6 +51,8 @@ sealed class Screen {
+     data object Videotrons : Screen()
+     data object AdminLogin : Screen()
+     data object Admin : Screen()
++    data object AdminSites : Screen()
++    data class AdminSiteForm(val siteId: Int) : Screen() // siteId 0 = tempat baru
+     data object AdminVenues : Screen()
+     data object AdminEvents : Screen()
+     data object AdminVideotron : Screen()
+@@ -49,7 +61,7 @@ sealed class Screen {
+ /** Titik masuk bersama untuk semua platform. Android, iOS, dan web cukup memanggil App(). */
+ @Composable
+ fun App() {
+-    MaterialTheme {
++    MapsTheme {
+         Surface(Modifier.fillMaxSize()) {
+             val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
+             var loggedIn by remember { mutableStateOf(false) }
+@@ -73,11 +85,23 @@ fun App() {
+                 gesturesEnabled = drawer.isOpen,
+                 drawerContent = {
+                     ModalDrawerSheet {
+-                        Text("Interactive Mapping", Modifier.padding(16.dp), style = MaterialTheme.typography.titleLarge)
++                        Box(
++                            Modifier.fillMaxWidth()
++                                .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark)))
++                                .padding(20.dp),
++                        ) {
++                            Column {
++                                Text("Interactive Mapping", color = Color.White, style = MaterialTheme.typography.titleLarge)
++                                Text("Peta, event, dan videotron", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
++                            }
++                        }
+                         menu.forEach { (label, screen) ->
+                             NavigationDrawerItem(label = { Text(label) }, selected = stack.first() == screen, onClick = { open(screen) })
+                         }
+-                        if (!loggedIn) TextButton(onClick = { push(Screen.AdminLogin); scope.launch { drawer.close() } }) { Text("Masuk sebagai admin") }
++                        if (!loggedIn) NavigationDrawerItem(
++                            label = { Text("Masuk sebagai admin") }, selected = false,
++                            onClick = { push(Screen.AdminLogin); scope.launch { drawer.close() } },
++                        )
+                     }
+                 },
+             ) {
+@@ -85,8 +109,6 @@ fun App() {
+             if (drawer.currentValue == DrawerValue.Closed && drawer.targetValue == DrawerValue.Closed) CompositionLocalProvider(LocalMenu provides openMenu) {
+             when (val s = stack.last()) {
+                 Screen.Home -> HomeMapScreen(
+-                    isAdmin = loggedIn,
+-                    onVenues = { push(Screen.AdminVenues) },
+                     onFloorPlan = { push(Screen.MapScr(it)) },
+                     onVenue = { push(Screen.VenueScr(it)) },
+                     onVideotron = { push(Screen.Videotrons) },
+@@ -110,11 +132,14 @@ fun App() {
+                 }
+                 Screen.Admin -> AdminDashboardScreen(
+                     onBack = ::back,
++                    onSites = { push(Screen.AdminSites) },
+                     onVenues = { push(Screen.AdminVenues) },
+                     onEvents = { push(Screen.AdminEvents) },
+                     onVideotron = { push(Screen.AdminVideotron) },
+                     onLogout = { loggedIn = false; stack.clear(); push(Screen.Home) },
+                 )
++                Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
++                is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
+                 Screen.AdminVenues -> AdminVenuesScreen(::back)
+                 Screen.AdminEvents -> AdminEventsScreen(::back)
+                 Screen.AdminVideotron -> AdminVideotronScreen(::back)
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt
+index 8601dff..c893fa3 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt
+@@ -74,11 +74,15 @@ object Repo {
+         Event(3, 8, "Band Tipe-X Live", "Penampilan band live.", dt(2026, 12, 12, 19, 0), dt(2026, 12, 12, 21, 0)),
+         Event(4, 9, "Nonton Bareng Premiere", "Pemutaran perdana film terbaru.", dt(2026, 12, 18, 19, 0), dt(2026, 12, 18, 22, 0)),
+     )
+-    // Jam tayang harian "HH:mm". Iklan yang jamnya beririsan diputar bergantian.
++    // Jadwal tayang harian per videotron. Satu blok (jam mulai-selesai) berisi playlist yang diputar berulang.
++    // Blok pada satu videotron tidak boleh beririsan; blok boleh melewati tengah malam (mis. 18:00-06:00).
+     val schedules = mutableStateListOf(
+-        AdSchedule(1, 1, 1, "06:00", "23:59", 1),
+-        AdSchedule(2, 1, 2, "06:00", "18:00", 2),
+-        AdSchedule(3, 1, 3, "18:00", "06:00", 3),
++        AdSchedule(1, 1, 1, "06:00", "12:00", 1),
++        AdSchedule(2, 1, 2, "06:00", "12:00", 2),
++        AdSchedule(3, 1, 2, "12:00", "18:00", 1),
++        AdSchedule(4, 1, 3, "12:00", "18:00", 2),
++        AdSchedule(5, 1, 3, "18:00", "06:00", 1),
++        AdSchedule(6, 1, 1, "18:00", "06:00", 2),
+     )
+ 
+     private fun p2(n: Int) = n.toString().padStart(2, '0')
+@@ -126,16 +130,34 @@ object Repo {
+     }
+     fun deleteEvent(id: Int) { events.removeAll { it.id == id } }
+ 
+-    /** Jadwal bentrok bila rentang waktunya beririsan pada videotron yang sama (batas yang menempel boleh). */
+-    fun hasOverlap(videotronId: Int, start: String, end: String, ignoreId: Int = 0) =
+-        schedules.any { it.videotronId == videotronId && it.id != ignoreId && start < it.endAt && end > it.startAt }
++    // ---- Jadwal tayang videotron (blok waktu) ----
++    /** Blok tayang suatu videotron, urut dari jam mulai paling awal. */
++    fun blocksOf(videotronId: Int): List<ScheduleBlock> =
++        schedules.filter { it.videotronId == videotronId }
++            .groupBy { it.startAt to it.endAt }
++            .map { (k, v) -> ScheduleBlock(videotronId, k.first, k.second, v.sortedBy { it.playOrder }) }
++            .sortedBy { it.start }
+ 
+-    fun saveSchedule(s: AdSchedule) {
+-        if (s.id == 0) { schedules.add(s.copy(id = (schedules.maxOfOrNull { it.id } ?: 0) + 1)); return }
+-        val i = schedules.indexOfFirst { it.id == s.id }
+-        if (i >= 0) schedules[i] = s
++    /** True bila rentang jam beririsan dengan blok lain di videotron yang sama (blok yang sedang diubah diabaikan). */
++    fun blockOverlaps(videotronId: Int, start: String, end: String, ignore: ScheduleBlock? = null): Boolean {
++        val mine = dayRanges(start, end)
++        return blocksOf(videotronId).any { b ->
++            val same = ignore != null && b.start == ignore.start && b.end == ignore.end
++            !same && rangesOverlap(mine, dayRanges(b.start, b.end))
++        }
++    }
++
++    /** Simpan satu blok: menggantikan blok lama (bila ada) dengan playlist baru sesuai urutan [adIds]. */
++    fun saveBlock(videotronId: Int, old: ScheduleBlock?, start: String, end: String, adIds: List<Int>) {
++        if (old != null) schedules.removeAll { s -> s.id in old.schedules.map { it.id } }
++        adIds.forEachIndexed { i, adId ->
++            schedules.add(AdSchedule(next(schedules.map { it.id }), videotronId, adId, start, end, i + 1))
++        }
++    }
++    fun deleteBlock(block: ScheduleBlock) {
++        val ids = block.schedules.map { it.id }
++        schedules.removeAll { it.id in ids }
+     }
+-    fun deleteSchedule(id: Int) { schedules.removeAll { it.id == id } }
+ 
+     // ---- Tempat, lantai, konten ----
+     private fun next(ids: List<Int>) = (ids.maxOrNull() ?: 0) + 1
+@@ -174,6 +196,10 @@ object Repo {
+         val id = next(videotrons.map { it.id })
+         videotrons.add(Videotron(id, floorId, "Videotron $id", floor(floorId).name, 950f, 230f))
+     }
++    fun deleteVideotron(id: Int) {
++        schedules.removeAll { it.videotronId == id }
++        videotrons.removeAll { it.id == id }
++    }
+     fun saveAd(a: AdContent) {
+         val i = adContents.indexOfFirst { it.id == a.id }
+         if (i >= 0) adContents[i] = a else adContents.add(a.copy(id = next(adContents.map { it.id })))
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/ScheduleBlocks.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/ScheduleBlocks.kt
+new file mode 100644
+index 0000000..9ed137e
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/ScheduleBlocks.kt
+@@ -0,0 +1,24 @@
++package com.example.mallmap.data
++
++/**
++ * Jadwal tayang videotron dibuat seperti panduan acara TV: satu "blok tayang" = rentang jam harian
++ * (mis. 06:00-12:00) berisi playlist konten yang diputar berulang selama blok itu aktif.
++ * Blok pada satu videotron tidak boleh beririsan. Blok boleh melewati tengah malam (18:00-06:00).
++ */
++data class ScheduleBlock(val videotronId: Int, val start: String, val end: String, val schedules: List<AdSchedule>)
++
++/** "HH:mm" -> menit sejak 00:00. */
++fun minutesOf(hhmm: String): Int = hhmm.substring(0, 2).toInt() * 60 + hhmm.substring(3, 5).toInt()
++
++/** Rentang menit pada satu hari. Blok yang melewati tengah malam dipecah jadi dua rentang. */
++fun dayRanges(start: String, end: String): List<IntRange> {
++    val s = minutesOf(start)
++    val e = minutesOf(end)
++    return if (s < e) listOf(s until e) else listOf(s until 1440, 0 until e)
++}
++
++fun rangesOverlap(a: List<IntRange>, b: List<IntRange>) =
++    a.any { x -> b.any { y -> x.first <= y.last && y.first <= x.last } }
++
++/** Durasi satu putaran playlist (detik) = jumlah durasi semua konten di blok. */
++fun loopSeconds(durations: List<Int>) = durations.sum()
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/Validation.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/Validation.kt
+new file mode 100644
+index 0000000..dc48f6f
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/Validation.kt
+@@ -0,0 +1,27 @@
++package com.example.mallmap.data
++
++/** Aturan validasi form admin. Murni Kotlin (tanpa Compose) supaya mudah diuji. */
++const val MIN_PASSWORD_LENGTH = 8
++
++private val EMAIL_REGEX = Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$")
++
++/** Mengembalikan pesan kesalahan, atau null bila email valid. */
++fun validateEmail(input: String): String? {
++    val s = input.trim()
++    return when {
++        s.isEmpty() -> "Email wajib diisi"
++        '@' !in s -> "Email harus mengandung tanda @"
++        !EMAIL_REGEX.matches(s) -> "Format email tidak valid (contoh: nama@gmail.com)"
++        else -> null
++    }
++}
++
++/** Mengembalikan pesan kesalahan, atau null bila kata sandi valid. */
++fun validatePassword(input: String): String? = when {
++    input.isEmpty() -> "Kata sandi wajib diisi"
++    input.length < MIN_PASSWORD_LENGTH -> "Kata sandi minimal $MIN_PASSWORD_LENGTH karakter (kurang ${MIN_PASSWORD_LENGTH - input.length} lagi)"
++    else -> null
++}
++
++fun validateLatitude(input: String): Double? = input.trim().toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
++fun validateLongitude(input: String): Double? = input.trim().toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt
+index 25bebaf..2093942 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt
+@@ -1,61 +1,175 @@
+ package com.example.mallmap.ui
+ 
+-import androidx.compose.foundation.layout.Arrangement
+-import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Row
+-import androidx.compose.foundation.layout.fillMaxWidth
+-import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
+ import androidx.compose.foundation.lazy.LazyColumn
+ import androidx.compose.foundation.lazy.items
+-import androidx.compose.material3.Button
+-import androidx.compose.material3.Card
+-import androidx.compose.material3.FloatingActionButton
+-import androidx.compose.material3.IconButton
+-import androidx.compose.material3.MaterialTheme
+-import androidx.compose.material3.OutlinedButton
+-import androidx.compose.material3.OutlinedTextField
+-import androidx.compose.material3.Switch
+-import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+-import androidx.compose.runtime.Composable
+-import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableIntStateOf
+-import androidx.compose.runtime.mutableStateOf
+-import androidx.compose.runtime.remember
+-import androidx.compose.runtime.setValue
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.focus.onFocusChanged
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.StrokeCap
+ import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.text.input.KeyboardType
+ import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.text.input.VisualTransformation
+ import androidx.compose.ui.unit.dp
+-import com.example.mallmap.data.AdSchedule
+-import com.example.mallmap.data.AdContent
+-import com.example.mallmap.data.Event
+-import com.example.mallmap.data.Repo
+-import com.example.mallmap.data.Venue
++import com.example.mallmap.data.*
++
++// ======================= Komponen bersama =======================
++@Composable
++private fun SoftCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
++    Card(
++        modifier = modifier,
++        shape = RoundedCornerShape(14.dp),
++        colors = CardDefaults.cardColors(containerColor = Color.White),
++        border = BorderStroke(1.dp, MapsColors.Line),
++        content = content,
++    )
++}
++
++@Composable
++private fun GlyphBadge(glyph: Glyph, tint: Color, background: Color, size: Int = 44) {
++    Box(Modifier.size(size.dp).clip(CircleShape).background(background), contentAlignment = Alignment.Center) {
++        GlyphIcon(glyph, tint, Modifier.size((size / 2).dp))
++    }
++}
++
++private val SITE_TYPES = listOf(
++    "mall" to "Mal", "hospital" to "Rumah sakit", "campus" to "Kampus",
++    "airport" to "Bandara", "station" to "Stasiun", "other" to "Lainnya",
++)
++private fun siteTypeLabel(type: String) = SITE_TYPES.firstOrNull { it.first == type }?.second ?: type
+ 
+ // ======================= Login =======================
++/** Latar bergaya peta: taman, sungai, dan jalan. */
++@Composable
++private fun MapBackdrop(modifier: Modifier) {
++    Canvas(modifier.background(Color(0xFFF3F0EA))) {
++        val w = size.width
++        val h = size.height
++        val road = 14.dp.toPx()
++        drawRect(Color(0xFFCDE8CC), Offset(w * 0.04f, h * 0.06f), Size(w * 0.32f, h * 0.18f))
++        drawRect(Color(0xFFCDE8CC), Offset(w * 0.6f, h * 0.74f), Size(w * 0.36f, h * 0.2f))
++        drawLine(Color(0xFFAEDCF5), Offset(-w * 0.05f, h * 0.58f), Offset(w * 1.05f, h * 0.36f), strokeWidth = w * 0.07f, cap = StrokeCap.Round)
++        fun street(a: Offset, b: Offset, width: Float) {
++            drawLine(Color(0xFFE0DCD3), a, b, strokeWidth = width + 4.dp.toPx(), cap = StrokeCap.Round)
++            drawLine(Color.White, a, b, strokeWidth = width, cap = StrokeCap.Round)
++        }
++        street(Offset(0f, h * 0.3f), Offset(w, h * 0.3f), road)
++        street(Offset(0f, h * 0.82f), Offset(w, h * 0.82f), road)
++        street(Offset(w * 0.28f, 0f), Offset(w * 0.28f, h), road)
++        street(Offset(w * 0.74f, 0f), Offset(w * 0.74f, h), road)
++        street(Offset(0f, h * 0.95f), Offset(w, h * 0.1f), road * 0.7f)
++    }
++}
++
+ @Composable
+ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
+     var email by remember { mutableStateOf("") }
+     var pass by remember { mutableStateOf("") }
+-    var error by remember { mutableStateOf<String?>(null) }
+-    AppScaffold("Login Admin", onBack) { pad ->
+-        Column(Modifier.padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+-            OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+-            OutlinedTextField(
+-                pass, { pass = it }, label = { Text("Kata sandi") }, singleLine = true,
+-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+-            )
+-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+-            Button(
+-                onClick = {
+-                    if (email.trim() == Repo.DEMO_ADMIN_EMAIL && pass == Repo.DEMO_ADMIN_PASSWORD) onSuccess()
+-                    else error = "Email atau kata sandi salah"
+-                },
+-                modifier = Modifier.fillMaxWidth(),
+-            ) { Text("Masuk") }
+-            Text("Demo: ${Repo.DEMO_ADMIN_EMAIL} / ${Repo.DEMO_ADMIN_PASSWORD}", style = MaterialTheme.typography.bodySmall)
++    var showPass by remember { mutableStateOf(false) }
++    var emailTouched by remember { mutableStateOf(false) }
++    var passTouched by remember { mutableStateOf(false) }
++    var submitted by remember { mutableStateOf(false) }
++    var loginError by remember { mutableStateOf<String?>(null) }
++
++    val emailErr = if (emailTouched || submitted) validateEmail(email) else null
++    val passErr = if (passTouched || submitted) validatePassword(pass) else null
++
++    fun submit() {
++        submitted = true
++        if (validateEmail(email) != null || validatePassword(pass) != null) return
++        if (email.trim().equals(Repo.DEMO_ADMIN_EMAIL, ignoreCase = true) && pass == Repo.DEMO_ADMIN_PASSWORD) onSuccess()
++        else loginError = "Email atau kata sandi salah"
++    }
++
++    Box(Modifier.fillMaxSize()) {
++        MapBackdrop(Modifier.fillMaxSize())
++        Column(
++            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(20.dp),
++            horizontalAlignment = Alignment.CenterHorizontally,
++            verticalArrangement = Arrangement.Center,
++        ) {
++            Card(
++                Modifier.widthIn(max = 420.dp).fillMaxWidth(),
++                shape = RoundedCornerShape(24.dp),
++                colors = CardDefaults.cardColors(containerColor = Color.White),
++                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
++            ) {
++                Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
++                    GlyphBadge(Glyph.Pin, Color.White, MapsColors.Blue, size = 64)
++                    Text("Masuk Admin", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
++                    Text(
++                        "Kelola tempat, venue, event, dan jadwal videotron",
++                        style = MaterialTheme.typography.bodyMedium, color = MapsColors.Muted,
++                    )
++                    Spacer(Modifier.height(4.dp))
++                    OutlinedTextField(
++                        value = email,
++                        onValueChange = { email = it; loginError = null },
++                        label = { Text("Email") },
++                        singleLine = true,
++                        leadingIcon = { GlyphIcon(Glyph.Mail, MapsColors.Muted, Modifier.size(22.dp)) },
++                        isError = emailErr != null,
++                        supportingText = { Text(emailErr ?: "Contoh: nama@gmail.com") },
++                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
++                        shape = RoundedCornerShape(12.dp),
++                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused && email.isNotEmpty()) emailTouched = true },
++                    )
++                    OutlinedTextField(
++                        value = pass,
++                        onValueChange = { pass = it; loginError = null },
++                        label = { Text("Kata sandi") },
++                        singleLine = true,
++                        visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
++                        leadingIcon = { GlyphIcon(Glyph.Lock, MapsColors.Muted, Modifier.size(22.dp)) },
++                        trailingIcon = {
++                            IconButton(onClick = { showPass = !showPass }) {
++                                // Mata terbuka = sandi tersembunyi (ketuk untuk melihat); mata dicoret = sandi terlihat.
++                                GlyphIcon(if (showPass) Glyph.EyeOff else Glyph.Eye, MapsColors.Muted, Modifier.size(22.dp))
++                            }
++                        },
++                        isError = passErr != null,
++                        supportingText = { Text(passErr ?: "Minimal $MIN_PASSWORD_LENGTH karakter") },
++                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
++                        keyboardActions = KeyboardActions(onDone = { submit() }),
++                        shape = RoundedCornerShape(12.dp),
++                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused && pass.isNotEmpty()) passTouched = true },
++                    )
++                    loginError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
++                    Button(
++                        onClick = { submit() },
++                        modifier = Modifier.fillMaxWidth().height(48.dp),
++                        shape = RoundedCornerShape(12.dp),
++                    ) { Text("Masuk", fontWeight = FontWeight.SemiBold) }
++                    TextButton(onClick = { email = Repo.DEMO_ADMIN_EMAIL; pass = Repo.DEMO_ADMIN_PASSWORD; loginError = null }) {
++                        Text("Isi akun demo (${Repo.DEMO_ADMIN_EMAIL})", style = MaterialTheme.typography.bodySmall)
++                    }
++                }
++            }
++        }
++        Surface(
++            shape = CircleShape, color = Color.White, shadowElevation = 4.dp,
++            modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp).size(44.dp),
++        ) {
++            IconButton(onClick = onBack) { GlyphIcon(Glyph.Back, MapsColors.Ink) }
+         }
+     }
+ }
+@@ -63,20 +177,242 @@ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
+ // ======================= Dashboard =======================
+ @Composable
+ fun AdminDashboardScreen(
+-    onBack: () -> Unit, onVenues: () -> Unit, onEvents: () -> Unit, onVideotron: () -> Unit, onLogout: () -> Unit,
++    onBack: () -> Unit, onSites: () -> Unit, onVenues: () -> Unit, onEvents: () -> Unit,
++    onVideotron: () -> Unit, onLogout: () -> Unit,
+ ) {
+     AppScaffold("Dashboard Admin", onBack) { pad ->
+-        Column(Modifier.padding(pad).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+-            Card(Modifier.fillMaxWidth()) {
+-                Column(Modifier.padding(16.dp)) {
+-                    Text("${Repo.venues.size} venue - ${Repo.events.size} event", style = MaterialTheme.typography.titleMedium)
+-                    Text("${Repo.schedules.size} jadwal iklan di ${Repo.videotrons.size} videotron", style = MaterialTheme.typography.bodySmall)
++        Column(
++            Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas).verticalScroll(rememberScrollState()).padding(16.dp),
++            verticalArrangement = Arrangement.spacedBy(12.dp),
++        ) {
++            Box(
++                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
++                    .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))).padding(20.dp),
++            ) {
++                Column {
++                    Text("Halo, Admin", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
++                    Text("Ringkasan data Interactive Mapping", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
++                    Spacer(Modifier.height(16.dp))
++                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
++                        Stat(Repo.sites.size, "Tempat")
++                        Stat(Repo.venues.size, "Venue")
++                        Stat(Repo.events.size, "Event")
++                        Stat(Repo.videotrons.size, "Videotron")
++                    }
++                }
++            }
++            AdminMenuCard(
++                Glyph.Pin, MapsColors.Blue, MapsColors.BlueLight, "Kelola Tempat / Situs",
++                "${Repo.sites.size} tempat, ${Repo.floors.size} lantai", onSites,
++            )
++            AdminMenuCard(
++                Glyph.Store, MapsColors.Green, MapsColors.GreenLight, "Kelola Venue",
++                "${Repo.venues.size} venue di dalam tempat/situs", onVenues,
++            )
++            AdminMenuCard(
++                Glyph.Calendar, Color(0xFFB06000), MapsColors.YellowLight, "Kelola Event",
++                "${Repo.events.size} event terdaftar", onEvents,
++            )
++            AdminMenuCard(
++                Glyph.Tv, Color(0xFF8430CE), Color(0xFFF3E8FD), "Kelola Jadwal Tayang Videotron",
++                "${Repo.videotrons.size} videotron, ${Repo.videotrons.sumOf { Repo.blocksOf(it.id).size }} blok tayang", onVideotron,
++            )
++            AdminMenuCard(Glyph.Logout, MapsColors.Red, MapsColors.RedLight, "Keluar", "Akhiri sesi admin", onLogout)
++        }
++    }
++}
++
++@Composable
++private fun Stat(value: Int, label: String) {
++    Column(horizontalAlignment = Alignment.CenterHorizontally) {
++        Text(value.toString(), color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
++        Text(label, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
++    }
++}
++
++@Composable
++private fun AdminMenuCard(glyph: Glyph, tint: Color, container: Color, title: String, subtitle: String, onClick: () -> Unit) {
++    SoftCard(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
++        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
++            GlyphBadge(glyph, tint, container)
++            Column(Modifier.weight(1f)) {
++                Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
++                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
++            }
++            GlyphIcon(Glyph.Chevron, MapsColors.Muted, Modifier.size(20.dp))
++        }
++    }
++}
++
++// ======================= Tempat / Situs =======================
++@Composable
++fun AdminSitesScreen(onBack: () -> Unit, onEditSite: (Int) -> Unit) {
++    var toDelete by remember { mutableStateOf<Site?>(null) }
++    AppScaffold(
++        "Kelola Tempat / Situs", onBack,
++        fab = { FloatingActionButton(onClick = { onEditSite(0) }) { GlyphIcon(Glyph.Plus, Color.White) } },
++    ) { pad ->
++        LazyColumn(
++            Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas),
++            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
++        ) {
++            if (Repo.sites.isEmpty()) item { Text("Belum ada tempat. Ketuk + untuk menambah.", color = MapsColors.Muted) }
++            items(Repo.sites.toList()) { site -> SiteCard(site, onEdit = { onEditSite(site.id) }, onDelete = { toDelete = site }) }
++            item { Spacer(Modifier.height(72.dp)) }
++        }
++    }
++    toDelete?.let { site ->
++        ConfirmDialog(
++            "Hapus tempat?",
++            "${site.name} beserta semua lantai, venue, event, dan videotron di dalamnya akan ikut terhapus.",
++            onDismiss = { toDelete = null },
++        ) { Repo.deleteSite(site.id); toDelete = null }
++    }
++}
++
++@Composable
++private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
++    val floors = Repo.floorsOf(site.id)
++    var floorId by remember(site.id) { mutableIntStateOf(floors.firstOrNull()?.id ?: 0) }
++    val floor = floors.firstOrNull { it.id == floorId } ?: floors.firstOrNull()
++    var floorToDelete by remember { mutableStateOf<Floor?>(null) }
++
++    SoftCard(Modifier.fillMaxWidth()) {
++        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                GlyphBadge(Glyph.Pin, MapsColors.Blue, MapsColors.BlueLight)
++                Column(Modifier.weight(1f)) {
++                    Text(site.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
++                    Text("${siteTypeLabel(site.type)} - ${site.address}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+                 }
+             }
+-            Button(onClick = onVenues, modifier = Modifier.fillMaxWidth()) { Text("Kelola Venue") }
+-            Button(onClick = onEvents, modifier = Modifier.fillMaxWidth()) { Text("Kelola Event") }
+-            Button(onClick = onVideotron, modifier = Modifier.fillMaxWidth()) { Text("Kelola Videotron & Jadwal Iklan") }
+-            OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("Keluar") }
++            HorizontalDivider(color = MapsColors.Line)
++            Text("Lantai", style = MaterialTheme.typography.labelMedium)
++            if (floors.isEmpty()) Text("Belum ada lantai. Ketuk + Lantai.", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
++            else ChipRow(floors, floor, { it.name }) { floorId = it.id }
++
++            floor?.let { f ->
++                val boards = Repo.videotrons.filter { it.floorId == f.id }
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Text(
++                        "${Repo.venues.count { it.floorId == f.id }} venue, ${boards.size} videotron",
++                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
++                    )
++                    TextButton(onClick = { floorToDelete = f }) { Text("Hapus lantai", color = MaterialTheme.colorScheme.error) }
++                }
++                boards.forEach { vt ->
++                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                        GlyphIcon(Glyph.Tv, MapsColors.Muted, Modifier.size(20.dp))
++                        Text(vt.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
++                        TextButton(onClick = { Repo.deleteVideotron(vt.id) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
++                    }
++                }
++            }
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                OutlinedButton(onClick = { Repo.addFloor(site.id); floorId = Repo.floorsOf(site.id).last().id }) { Text("+ Lantai") }
++                if (floor != null) OutlinedButton(onClick = { Repo.addVideotron(floor.id) }) { Text("+ Videotron") }
++            }
++            HorizontalDivider(color = MapsColors.Line)
++            Row {
++                TextButton(onClick = onEdit) { Text("Ubah tempat") }
++                TextButton(onClick = onDelete) { Text("Hapus tempat", color = MaterialTheme.colorScheme.error) }
++            }
++        }
++    }
++    floorToDelete?.let { f ->
++        ConfirmDialog(
++            "Hapus lantai?", "${f.name} beserta venue dan videotron di lantai ini akan ikut terhapus.",
++            onDismiss = { floorToDelete = null },
++        ) { Repo.deleteFloor(f.id); floorToDelete = null }
++    }
++}
++
++/** Peta pemilih lokasi: ketuk peta atau cari nama tempat, lalu koordinat/nama/alamat dikirim ke form. */
++private fun pickerHtml(lat: Double, lng: Double, zoom: Int, hasMarker: Boolean): String =
++    """<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
++<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
++<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
++<style>html,body,#m{height:100%;margin:0}#f{position:absolute;z-index:999;top:10px;left:10px;right:10px;display:flex;gap:4px}#q{flex:1;min-width:0;padding:10px;border:1px solid #999;border-radius:8px;font:14px sans-serif}#f button{padding:10px 14px;background:#1a73e8;color:#fff;border:0;border-radius:8px}</style>
++<div id="m"></div><form id="f" onsubmit="find();return false"><input id="q" placeholder="Cari tempat, mis. RS Soetomo"><button>Cari</button></form>
++<script>
++function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
++var map=L.map('m').setView([$lat,$lng],$zoom),pin,N='https://nominatim.openstreetmap.org/';
++L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
++function setPin(a,b){if(pin)pin.setLatLng([a,b]);else pin=L.marker([a,b]).addTo(map)}
++function place(d){if(!d.lat)return;var a=+d.lat,b=+d.lon;setPin(a,b);map.setView([a,b],17);
++send('pick:'+a+'|'+b+'|'+(d.name||d.display_name.split(',')[0]).split('|').join(' ')+'|'+d.display_name.split('|').join(' '))}
++function find(){fetch(N+'search?format=jsonv2&limit=1&q='+encodeURIComponent(document.getElementById('q').value)).then(r=>r.json()).then(d=>{if(d[0])place(d[0])}).catch(()=>{})}
++map.on('click',function(e){setPin(e.latlng.lat,e.latlng.lng);
++fetch(N+'reverse?format=jsonv2&lat='+e.latlng.lat+'&lon='+e.latlng.lng).then(r=>r.json()).then(place).catch(()=>send('pick:'+e.latlng.lat+'|'+e.latlng.lng+'||'))});
++${if (hasMarker) "setPin($lat,$lng);" else ""}
++</script>"""
++
++@Composable
++fun AdminSiteFormScreen(siteId: Int, onBack: () -> Unit, onDone: () -> Unit) {
++    val initial = remember { Repo.sites.firstOrNull { it.id == siteId } ?: Site(0, "", "mall", "", -7.2575, 112.7521) }
++    val isNew = initial.id == 0
++    var name by remember { mutableStateOf(initial.name) }
++    var address by remember { mutableStateOf(initial.address) }
++    var type by remember { mutableStateOf(initial.type) }
++    var lat by remember { mutableStateOf(if (isNew) "" else initial.lat.toString()) }
++    var lng by remember { mutableStateOf(if (isNew) "" else initial.lng.toString()) }
++    var error by remember { mutableStateOf<String?>(null) }
++
++    val html = remember { pickerHtml(initial.lat, initial.lng, if (isNew) 12 else 16, !isNew) }
++    val onMessage: (String) -> Unit = remember {
++        { m ->
++            if (m.startsWith("pick:")) {
++                val p = m.removePrefix("pick:").split("|", limit = 4)
++                if (p.size == 4) {
++                    lat = p[0]; lng = p[1]
++                    if (name.isBlank() && p[2].isNotBlank()) name = p[2]
++                    if (p[3].isNotBlank()) address = p[3]
++                    error = null
++                }
++            }
++        }
++    }
++
++    fun save() {
++        val la = validateLatitude(lat)
++        val ln = validateLongitude(lng)
++        when {
++            name.isBlank() -> error = "Nama tempat wajib diisi"
++            la == null || ln == null -> error = "Pilih lokasi di peta atau isi koordinat yang valid"
++            else -> {
++                Repo.saveSite(initial.copy(name = name.trim(), type = type, address = address.trim(), lat = la, lng = ln))
++                onDone()
++            }
++        }
++    }
++
++    val map: @Composable (Modifier) -> Unit = { HtmlView(html, it, onMessage) }
++    val form: @Composable (Modifier) -> Unit = { modifier ->
++        Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Text("Ketuk peta atau cari nama tempat. Nama, alamat, dan koordinat terisi otomatis.", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
++            OutlinedTextField(name, { name = it }, label = { Text("Nama tempat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++            Text("Jenis tempat", style = MaterialTheme.typography.labelMedium)
++            ChipRow(SITE_TYPES, SITE_TYPES.firstOrNull { it.first == type }, { it.second }) { type = it.first }
++            OutlinedTextField(address, { address = it }, label = { Text("Alamat") }, modifier = Modifier.fillMaxWidth())
++            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                OutlinedTextField(lat, { lat = it }, label = { Text("Lintang") }, singleLine = true, modifier = Modifier.weight(1f))
++                OutlinedTextField(lng, { lng = it }, label = { Text("Bujur") }, singleLine = true, modifier = Modifier.weight(1f))
++            }
++            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
++            Button(onClick = { save() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(12.dp)) {
++                Text(if (isNew) "Simpan tempat" else "Simpan perubahan")
++            }
++        }
++    }
++    AppScaffold(if (isNew) "Tambah Tempat" else "Ubah Tempat", onBack) { pad ->
++        BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
++            if (maxWidth > maxHeight) Row {
++                map(Modifier.weight(1f).fillMaxHeight())
++                form(Modifier.weight(1f).fillMaxHeight())
++            } else Column {
++                map(Modifier.weight(1f).fillMaxWidth())
++                form(Modifier.weight(1f).fillMaxWidth())
++            }
+         }
+     }
+ }
+@@ -84,32 +420,46 @@ fun AdminDashboardScreen(
+ // ======================= Venue =======================
+ @Composable
+ fun AdminVenuesScreen(onBack: () -> Unit) {
++    var siteId by remember { mutableIntStateOf(Repo.sites.firstOrNull()?.id ?: 0) }
+     var form by remember { mutableStateOf<Venue?>(null) }
++    val floors = Repo.floorsOf(siteId)
++    val venues = Repo.venuesOfSite(siteId)
+     AppScaffold(
+         "Kelola Venue", onBack,
+         fab = {
+-            FloatingActionButton(onClick = {
+-                val f = Repo.floors.first()
++            if (floors.isNotEmpty()) FloatingActionButton(onClick = {
++                val f = floors.first()
+                 form = Venue(0, f.id, Repo.categories.first().id, Repo.nodesOfFloor(f.id).first().id, "", "", 0f, 0f, "left", false)
+-            }) { Text("+") }
++            }) { GlyphIcon(Glyph.Plus, Color.White) }
+         },
+     ) { pad ->
+-        LazyColumn(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-            items(Repo.venues.toList()) { v ->
+-                Card(Modifier.fillMaxWidth()) {
++        LazyColumn(
++            Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas),
++            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
++        ) {
++            item {
++                Text("Venue berada di dalam tempat/situs. Pilih tempatnya:", style = MaterialTheme.typography.labelMedium)
++                Spacer(Modifier.height(6.dp))
++                ChipRow(Repo.sites.toList(), Repo.sites.firstOrNull { it.id == siteId }, { it.name }) { siteId = it.id }
++            }
++            if (floors.isEmpty()) item { Text("Tempat ini belum punya lantai. Tambahkan dulu di Kelola Tempat / Situs.", color = MapsColors.Muted) }
++            else if (venues.isEmpty()) item { Text("Belum ada venue di tempat ini. Ketuk + untuk menambah.", color = MapsColors.Muted) }
++            items(venues) { v ->
++                SoftCard(Modifier.fillMaxWidth()) {
+                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                         Column(Modifier.weight(1f)) {
+                             Text(v.name, fontWeight = FontWeight.Bold)
+                             Text(
+-                                "${Repo.siteOfFloor(v.floorId).name} - ${Repo.floor(v.floorId).name} - ${Repo.category(v.categoryId)?.name ?: "-"}",
+-                                style = MaterialTheme.typography.bodySmall,
++                                "${Repo.floor(v.floorId).name} - ${Repo.category(v.categoryId)?.name ?: "-"}",
++                                style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
+                             )
+                         }
+                         TextButton(onClick = { form = v }) { Text("Ubah") }
+-                        TextButton(onClick = { Repo.deleteVenue(v.id) }) { Text("Hapus") }
++                        TextButton(onClick = { Repo.deleteVenue(v.id) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+                     }
+                 }
+             }
++            item { Spacer(Modifier.height(72.dp)) }
+         }
+     }
+     form?.let { initial ->
+@@ -127,6 +477,7 @@ private fun VenueFormDialog(initial: Venue, onDismiss: () -> Unit, onSave: (Venu
+     var side by remember { mutableStateOf(initial.side) }
+     var landmark by remember { mutableStateOf(initial.isLandmark) }
+     var error by remember { mutableStateOf<String?>(null) }
++    val siteFloors = Repo.floorsOf(Repo.siteOfFloor(initial.floorId).id)
+ 
+     FormDialog(
+         title = if (initial.id == 0) "Tambah Venue" else "Ubah Venue",
+@@ -153,7 +504,7 @@ private fun VenueFormDialog(initial: Venue, onDismiss: () -> Unit, onSave: (Venu
+         OutlinedTextField(name, { name = it }, label = { Text("Nama venue") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+         OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
+         Text("Lantai", style = MaterialTheme.typography.labelMedium)
+-        ChipRow(Repo.floors, Repo.floors.firstOrNull { it.id == floorId }, { "${Repo.siteOfFloor(it.id).name} - ${it.name}" }) {
++        ChipRow(siteFloors, siteFloors.firstOrNull { it.id == floorId }, { it.name }) {
+             floorId = it.id
+             nodeId = Repo.nodesOfFloor(it.id).firstOrNull()?.id ?: 0
+         }
+@@ -181,22 +532,26 @@ fun AdminEventsScreen(onBack: () -> Unit) {
+                 Repo.venues.firstOrNull()?.let { v ->
+                     form = Event(0, v.id, "", "", NOW_DEFAULT, addHours(NOW_DEFAULT, 2))
+                 }
+-            }) { Text("+") }
++            }) { GlyphIcon(Glyph.Plus, Color.White) }
+         },
+     ) { pad ->
+-        LazyColumn(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++        LazyColumn(
++            Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas),
++            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
++        ) {
+             items(Repo.events.sortedBy { it.startAt }) { e ->
+-                Card(Modifier.fillMaxWidth()) {
++                SoftCard(Modifier.fillMaxWidth()) {
+                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                         Column(Modifier.weight(1f)) {
+                             Text(e.title, fontWeight = FontWeight.Bold)
+-                            Text("${Repo.venue(e.venueId)?.name ?: "-"} - ${e.startAt}", style = MaterialTheme.typography.bodySmall)
++                            Text("${Repo.venue(e.venueId)?.name ?: "-"} - ${e.startAt}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+                         }
+                         TextButton(onClick = { form = e }) { Text("Ubah") }
+-                        TextButton(onClick = { Repo.deleteEvent(e.id) }) { Text("Hapus") }
++                        TextButton(onClick = { Repo.deleteEvent(e.id) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+                     }
+                 }
+             }
++            item { Spacer(Modifier.height(72.dp)) }
+         }
+     }
+     form?.let { initial ->
+@@ -218,8 +573,9 @@ private fun EventFormDialog(initial: Event, onDismiss: () -> Unit, onSave: (Even
+         error = error,
+         onDismiss = onDismiss,
+         onSave = {
+-            val s = parseTime(start)
+-            val e = parseTime(end)
++            // Event memakai tanggal + jam (yyyy-MM-dd HH:mm), bukan jam saja seperti jadwal videotron.
++            val s = parseDateTime(start)
++            val e = parseDateTime(end)
+             when {
+                 title.isBlank() -> error = "Judul wajib diisi"
+                 s == null || e == null -> error = "Format waktu: yyyy-MM-dd HH:mm (contoh 2026-12-20 15:00)"
+@@ -232,96 +588,164 @@ private fun EventFormDialog(initial: Event, onDismiss: () -> Unit, onSave: (Even
+         OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
+         Text("Venue", style = MaterialTheme.typography.labelMedium)
+         ChipRow(Repo.venues.toList(), Repo.venue(venueId), { it.name }) { venueId = it.id }
+-        OutlinedTextField(start, { start = it }, label = { Text("Mulai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+-        OutlinedTextField(end, { end = it }, label = { Text("Selesai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        OutlinedTextField(start, { start = it }, label = { Text("Mulai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        OutlinedTextField(end, { end = it }, label = { Text("Selesai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+     }
+ }
+ 
+-// ======================= Videotron & jadwal iklan =======================
++// ======================= Jadwal tayang videotron =======================
++private class BlockEdit(val old: ScheduleBlock?)
++
+ @Composable
+ fun AdminVideotronScreen(onBack: () -> Unit) {
++    var tab by remember { mutableIntStateOf(0) }
+     var vtId by remember { mutableIntStateOf(Repo.videotrons.firstOrNull()?.id ?: 0) }
+-    var form by remember { mutableStateOf<AdSchedule?>(null) }
++    var blockForm by remember { mutableStateOf<BlockEdit?>(null) }
+     var adForm by remember { mutableStateOf<AdContent?>(null) }
+-    val list = Repo.schedules.filter { it.videotronId == vtId }.sortedBy { it.playOrder }
++    var adToDelete by remember { mutableStateOf<AdContent?>(null) }
+ 
+-    AppScaffold("Videotron & Jadwal", onBack) { pad ->
+-        LazyColumn(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-            item { Button(onClick = { adForm = AdContent(0, "", "", 10) }) { Text("Tambah video/foto") } }
+-            items(Repo.adContents) { a ->
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    Text("${a.title} (${if (a.isImage) "foto" else "video"}, ${a.durationSec} dtk)", Modifier.weight(1f))
+-                    TextButton(onClick = { adForm = a }) { Text("Ubah") }
+-                    TextButton(onClick = { Repo.deleteAd(a.id) }) { Text("Hapus") }
+-                }
+-            }
+-            item {
+-                ChipRow(Repo.videotrons, Repo.videotrons.firstOrNull { it.id == vtId }, { it.name }) { vtId = it.id }
+-                Button(
+-                    enabled = vtId != 0 && Repo.adContents.isNotEmpty(),
+-                    onClick = { form = AdSchedule(0, vtId, Repo.adContents.first().id, "08:00", "22:00", list.size + 1) },
+-                ) { Text("Tambah jadwal") }
++    AppScaffold("Jadwal Tayang Videotron", onBack) { pad ->
++        Column(Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas)) {
++            TabRow(selectedTabIndex = tab) {
++                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Jadwal Tayang") })
++                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Pustaka Konten") })
+             }
+-            items(list) { s ->
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    Text("#${s.playOrder} ${Repo.adContents.firstOrNull { it.id == s.adContentId }?.title ?: "-"}, ${s.startAt}-${s.endAt}", Modifier.weight(1f))
+-                    TextButton(onClick = { form = s }) { Text("Ubah") }
+-                    TextButton(onClick = { Repo.deleteSchedule(s.id) }) { Text("Hapus") }
++            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                if (tab == 0) {
++                    item {
++                        if (Repo.videotrons.isEmpty()) Text("Belum ada videotron. Tambahkan di Kelola Tempat / Situs.", color = MapsColors.Muted)
++                        else ChipRow(Repo.videotrons.toList(), Repo.videotrons.firstOrNull { it.id == vtId }, { it.name }) { vtId = it.id }
++                    }
++                    item {
++                        Text(
++                            "Seperti jadwal acara TV: tiap blok punya jam tayang, dan playlist di dalamnya diputar berulang setiap hari selama jam itu.",
++                            style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
++                        )
++                    }
++                    item {
++                        Button(
++                            enabled = vtId != 0 && Repo.adContents.isNotEmpty(),
++                            onClick = { blockForm = BlockEdit(null) },
++                        ) { Text("+ Tambah blok tayang") }
++                        if (Repo.adContents.isEmpty()) Text("Tambahkan konten dulu di tab Pustaka Konten.", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
++                    }
++                    val blocks = Repo.blocksOf(vtId)
++                    if (blocks.isEmpty() && vtId != 0) item { Text("Belum ada jadwal untuk videotron ini.", color = MapsColors.Muted) }
++                    items(blocks) { b ->
++                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                            Column(Modifier.width(52.dp).padding(top = 12.dp)) {
++                                Text(b.start, fontWeight = FontWeight.Bold, color = MapsColors.Blue)
++                                Text(b.end, style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
++                            }
++                            SoftCard(Modifier.weight(1f)) {
++                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
++                                    val ads = b.schedules.mapNotNull { s -> Repo.adContents.firstOrNull { it.id == s.adContentId } }
++                                    ads.forEachIndexed { i, a ->
++                                        Text("${i + 1}. ${a.title} (${a.advertiser.ifBlank { "-" }}, ${a.durationSec} dtk)")
++                                    }
++                                    Text(
++                                        "Satu putaran ${loopSeconds(ads.map { it.durationSec })} dtk, berulang sampai ${b.end}",
++                                        style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
++                                    )
++                                    Row {
++                                        TextButton(onClick = { blockForm = BlockEdit(b) }) { Text("Ubah") }
++                                        TextButton(onClick = { Repo.deleteBlock(b) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                } else {
++                    item { Button(onClick = { adForm = AdContent(0, "", "", 10) }) { Text("+ Tambah video/foto") } }
++                    items(Repo.adContents.toList()) { a ->
++                        SoftCard(Modifier.fillMaxWidth()) {
++                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
++                                Column(Modifier.weight(1f)) {
++                                    Text(a.title, fontWeight = FontWeight.Bold)
++                                    Text(
++                                        "${a.advertiser.ifBlank { "-" }} - ${if (a.isImage) "foto" else "video"} - ${a.durationSec} dtk",
++                                        style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
++                                    )
++                                }
++                                TextButton(onClick = { adForm = a }) { Text("Ubah") }
++                                TextButton(onClick = { adToDelete = a }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
++                            }
++                        }
++                    }
+                 }
+             }
+         }
+     }
+-    form?.let { initial ->
+-        ScheduleFormDialog(initial, onDismiss = { form = null }) { Repo.saveSchedule(it); form = null }
++    blockForm?.let { edit ->
++        BlockFormDialog(vtId, edit.old, onDismiss = { blockForm = null }) { blockForm = null }
+     }
+     adForm?.let { AdFormDialog(it, onDismiss = { adForm = null }) { saved -> Repo.saveAd(saved); adForm = null } }
++    adToDelete?.let { a ->
++        ConfirmDialog(
++            "Hapus konten?", "${a.title} juga akan dihapus dari semua jadwal tayang.",
++            onDismiss = { adToDelete = null },
++        ) { Repo.deleteAd(a.id); adToDelete = null }
++    }
+ }
+ 
+ @Composable
+ private fun AdFormDialog(initial: AdContent, onDismiss: () -> Unit, onSave: (AdContent) -> Unit) {
+     var title by remember { mutableStateOf(initial.title) }
++    var advertiser by remember { mutableStateOf(initial.advertiser) }
+     var url by remember { mutableStateOf(initial.videoUrl) }
+     var duration by remember { mutableStateOf(initial.durationSec.toString()) }
+     var image by remember { mutableStateOf(initial.isImage) }
+     var error by remember { mutableStateOf<String?>(null) }
+-    FormDialog("Konten iklan", error, onDismiss, onSave = {
++    FormDialog(if (initial.id == 0) "Tambah Konten" else "Ubah Konten", error, onDismiss, onSave = {
+         val d = duration.toIntOrNull()
+         if (title.isBlank() || !url.trim().startsWith("https://") || d == null || d < 1) error = "Isi judul, link https, dan durasi"
+-        else onSave(initial.copy(title = title.trim(), videoUrl = url.trim(), durationSec = d, isImage = image))
++        else onSave(initial.copy(title = title.trim(), advertiser = advertiser.trim(), videoUrl = url.trim(), durationSec = d, isImage = image))
+     }) {
+-        OutlinedTextField(title, { title = it }, label = { Text("Judul") })
++        OutlinedTextField(title, { title = it }, label = { Text("Judul") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        OutlinedTextField(advertiser, { advertiser = it }, label = { Text("Pengiklan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+         ChipRow(listOf(false, true), image, { if (it) "Foto" else "Video" }) { image = it }
+-        OutlinedTextField(url, { url = it }, label = { Text("Link file (mp4/jpg/png)") })
+-        OutlinedTextField(duration, { duration = it }, label = { Text("Durasi tayang (detik)") })
++        OutlinedTextField(url, { url = it }, label = { Text("Link file (mp4/jpg/png)") }, modifier = Modifier.fillMaxWidth())
++        OutlinedTextField(duration, { duration = it }, label = { Text("Durasi tayang (detik)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+     }
+ }
+ 
+ @Composable
+-private fun ScheduleFormDialog(initial: AdSchedule, onDismiss: () -> Unit, onSave: (AdSchedule) -> Unit) {
+-    var adId by remember { mutableIntStateOf(initial.adContentId) }
+-    var start by remember { mutableStateOf(initial.startAt) }
+-    var end by remember { mutableStateOf(initial.endAt) }
+-    var order by remember { mutableStateOf(initial.playOrder.toString()) }
++private fun BlockFormDialog(videotronId: Int, old: ScheduleBlock?, onDismiss: () -> Unit, onSaved: () -> Unit) {
++    var start by remember { mutableStateOf(old?.start ?: "08:00") }
++    var end by remember { mutableStateOf(old?.end ?: "12:00") }
++    var selected by remember { mutableStateOf(old?.schedules?.map { it.adContentId } ?: emptyList()) }
+     var error by remember { mutableStateOf<String?>(null) }
+ 
+     FormDialog(
+-        title = if (initial.id == 0) "Tambah Jadwal" else "Ubah Jadwal",
++        title = if (old == null) "Tambah Blok Tayang" else "Ubah Blok Tayang",
+         error = error,
+         onDismiss = onDismiss,
+         onSave = {
+             val s = parseTime(start)
+             val e = parseTime(end)
+             when {
+-                s == null || e == null -> error = "Format jam: HH:mm (contoh 22:00)"
+-                e == s -> error = "Jam mulai dan selesai tidak boleh sama"
+-                else -> onSave(initial.copy(adContentId = adId, startAt = s, endAt = e, playOrder = order.toIntOrNull() ?: 1))
++                s == null || e == null -> error = "Format jam: HH:mm (contoh 07:00)"
++                s == e -> error = "Jam mulai dan selesai tidak boleh sama"
++                selected.isEmpty() -> error = "Pilih minimal satu konten untuk diputar"
++                Repo.blockOverlaps(videotronId, s, e, old) -> error = "Jam bentrok dengan blok lain di videotron ini"
++                else -> { Repo.saveBlock(videotronId, old, s, e, selected); onSaved() }
+             }
+         },
+     ) {
+-        Text("Konten iklan", style = MaterialTheme.typography.labelMedium)
+-        ChipRow(Repo.adContents, Repo.adContents.firstOrNull { it.id == adId }, { it.title }) { adId = it.id }
+-        OutlinedTextField(start, { start = it }, label = { Text("Mulai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+-        OutlinedTextField(end, { end = it }, label = { Text("Selesai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+-        OutlinedTextField(order, { order = it }, label = { Text("Urutan putar") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        OutlinedTextField(start, { start = it }, label = { Text("Jam mulai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        OutlinedTextField(end, { end = it }, label = { Text("Jam selesai (HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        Text("Playlist: ketuk konten untuk menambah/membuang, angka = urutan putar", style = MaterialTheme.typography.labelMedium)
++        Repo.adContents.forEach { a ->
++            val idx = selected.indexOf(a.id)
++            FilterChip(
++                selected = idx >= 0,
++                onClick = { selected = if (idx >= 0) selected - a.id else selected + a.id },
++                label = { Text((if (idx >= 0) "${idx + 1}. " else "") + "${a.title} (${a.durationSec} dtk)") },
++            )
++        }
++        Text(
++            "Satu putaran playlist: ${loopSeconds(selected.mapNotNull { id -> Repo.adContents.firstOrNull { it.id == id }?.durationSec })} dtk",
++            style = MaterialTheme.typography.bodySmall,
++        )
+     }
+ }
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/Common.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/Common.kt
+index 5b0451f..1b76e26 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/Common.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/Common.kt
+@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Text
+ import androidx.compose.material3.TextButton
+ import androidx.compose.material3.TopAppBar
++import androidx.compose.material3.TopAppBarDefaults
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.staticCompositionLocalOf
+ import androidx.compose.foundation.layout.size
+@@ -87,10 +88,11 @@ fun AppScaffold(
+                             }
+                         }
+                     } else if (onBack != null) {
+-                        TextButton(onClick = onBack) { Text("<") }
++                        IconButton(onClick = onBack) { GlyphIcon(Glyph.Back, MaterialTheme.colorScheme.onSurface) }
+                     }
+                 },
+                 actions = actions,
++                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+             )
+         },
+         floatingActionButton = fab,
+@@ -131,6 +133,20 @@ fun FormDialog(
+     )
+ }
+ 
++// ---------- Dialog konfirmasi (untuk hapus yang ikut menghapus data turunan) ----------
++@Composable
++fun ConfirmDialog(title: String, message: String, confirmLabel: String = "Hapus", onDismiss: () -> Unit, onConfirm: () -> Unit) {
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        title = { Text(title) },
++        text = { Text(message) },
++        confirmButton = {
++            TextButton(onClick = onConfirm) { Text(confirmLabel, color = MaterialTheme.colorScheme.error) }
++        },
++        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
++    )
++}
++
+ // ---------- Denah ----------
+ /**
+  * Menggambar denah satu lantai: lorong (edge), venue (chip), kiosk (lingkaran merah), videotron (kotak),
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/Glyphs.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/Glyphs.kt
+new file mode 100644
+index 0000000..ed3e2de
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/Glyphs.kt
+@@ -0,0 +1,117 @@
++package com.example.mallmap.ui
++
++import androidx.compose.foundation.Canvas
++import androidx.compose.foundation.layout.size
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.CornerRadius
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.Path
++import androidx.compose.ui.graphics.StrokeCap
++import androidx.compose.ui.graphics.StrokeJoin
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.unit.dp
++
++/** Ikon sederhana yang digambar dengan Canvas, jadi tidak perlu dependensi material-icons-extended. */
++enum class Glyph { Pin, Store, Calendar, Tv, Logout, Eye, EyeOff, Mail, Lock, Chevron, Back, Plus }
++
++@Composable
++fun GlyphIcon(glyph: Glyph, tint: Color, modifier: Modifier = Modifier.size(24.dp)) {
++    Canvas(modifier) {
++        val w = size.width
++        val h = size.height
++        val sw = w * 0.09f
++        val line = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
++        fun p(x: Float, y: Float) = Offset(w * x, h * y)
++        fun seg(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(tint, p(x1, y1), p(x2, y2), sw, StrokeCap.Round)
++
++        when (glyph) {
++            Glyph.Eye, Glyph.EyeOff -> {
++                val eye = Path().apply {
++                    moveTo(w * 0.05f, h * 0.5f)
++                    cubicTo(w * 0.25f, h * 0.15f, w * 0.75f, h * 0.15f, w * 0.95f, h * 0.5f)
++                    cubicTo(w * 0.75f, h * 0.85f, w * 0.25f, h * 0.85f, w * 0.05f, h * 0.5f)
++                    close()
++                }
++                drawPath(eye, tint, style = line)
++                drawCircle(tint, radius = w * 0.13f, center = p(0.5f, 0.5f))
++                if (glyph == Glyph.EyeOff) seg(0.18f, 0.86f, 0.82f, 0.14f)
++            }
++            Glyph.Pin -> {
++                val pin = Path().apply {
++                    moveTo(w * 0.5f, h * 0.95f)
++                    cubicTo(w * 0.2f, h * 0.62f, w * 0.18f, h * 0.45f, w * 0.18f, h * 0.36f)
++                    cubicTo(w * 0.18f, h * 0.18f, w * 0.32f, h * 0.05f, w * 0.5f, h * 0.05f)
++                    cubicTo(w * 0.68f, h * 0.05f, w * 0.82f, h * 0.18f, w * 0.82f, h * 0.36f)
++                    cubicTo(w * 0.82f, h * 0.45f, w * 0.8f, h * 0.62f, w * 0.5f, h * 0.95f)
++                    close()
++                }
++                drawPath(pin, tint, style = line)
++                drawCircle(tint, radius = w * 0.1f, center = p(0.5f, 0.36f))
++            }
++            Glyph.Store -> {
++                val roof = Path().apply {
++                    moveTo(w * 0.1f, h * 0.4f); lineTo(w * 0.2f, h * 0.12f)
++                    lineTo(w * 0.8f, h * 0.12f); lineTo(w * 0.9f, h * 0.4f); close()
++                }
++                drawPath(roof, tint, style = line)
++                drawRect(tint, topLeft = p(0.16f, 0.4f), size = Size(w * 0.68f, h * 0.5f), style = line)
++                drawRect(tint, topLeft = p(0.42f, 0.62f), size = Size(w * 0.16f, h * 0.28f), style = line)
++            }
++            Glyph.Calendar -> {
++                drawRoundRect(tint, topLeft = p(0.12f, 0.18f), size = Size(w * 0.76f, h * 0.7f), cornerRadius = CornerRadius(w * 0.1f), style = line)
++                seg(0.12f, 0.4f, 0.88f, 0.4f)
++                seg(0.32f, 0.08f, 0.32f, 0.26f)
++                seg(0.68f, 0.08f, 0.68f, 0.26f)
++                drawCircle(tint, radius = w * 0.06f, center = p(0.5f, 0.65f))
++            }
++            Glyph.Tv -> {
++                drawRoundRect(tint, topLeft = p(0.08f, 0.16f), size = Size(w * 0.84f, h * 0.56f), cornerRadius = CornerRadius(w * 0.08f), style = line)
++                seg(0.3f, 0.88f, 0.7f, 0.88f)
++                seg(0.5f, 0.72f, 0.5f, 0.88f)
++                val play = Path().apply {
++                    moveTo(w * 0.42f, h * 0.3f); lineTo(w * 0.42f, h * 0.58f); lineTo(w * 0.64f, h * 0.44f); close()
++                }
++                drawPath(play, tint)
++            }
++            Glyph.Logout -> {
++                val door = Path().apply {
++                    moveTo(w * 0.45f, h * 0.15f); lineTo(w * 0.15f, h * 0.15f)
++                    lineTo(w * 0.15f, h * 0.85f); lineTo(w * 0.45f, h * 0.85f)
++                }
++                drawPath(door, tint, style = line)
++                seg(0.4f, 0.5f, 0.88f, 0.5f)
++                seg(0.88f, 0.5f, 0.7f, 0.32f)
++                seg(0.88f, 0.5f, 0.7f, 0.68f)
++            }
++            Glyph.Mail -> {
++                drawRoundRect(tint, topLeft = p(0.08f, 0.22f), size = Size(w * 0.84f, h * 0.56f), cornerRadius = CornerRadius(w * 0.08f), style = line)
++                val flap = Path().apply { moveTo(w * 0.12f, h * 0.3f); lineTo(w * 0.5f, h * 0.58f); lineTo(w * 0.88f, h * 0.3f) }
++                drawPath(flap, tint, style = line)
++            }
++            Glyph.Lock -> {
++                drawRoundRect(tint, topLeft = p(0.2f, 0.45f), size = Size(w * 0.6f, h * 0.45f), cornerRadius = CornerRadius(w * 0.08f), style = line)
++                val shackle = Path().apply {
++                    moveTo(w * 0.3f, h * 0.45f); lineTo(w * 0.3f, h * 0.32f)
++                    cubicTo(w * 0.3f, h * 0.05f, w * 0.7f, h * 0.05f, w * 0.7f, h * 0.32f)
++                    lineTo(w * 0.7f, h * 0.45f)
++                }
++                drawPath(shackle, tint, style = line)
++            }
++            Glyph.Chevron -> {
++                val c = Path().apply { moveTo(w * 0.36f, h * 0.2f); lineTo(w * 0.66f, h * 0.5f); lineTo(w * 0.36f, h * 0.8f) }
++                drawPath(c, tint, style = line)
++            }
++            Glyph.Back -> {
++                val c = Path().apply { moveTo(w * 0.64f, h * 0.2f); lineTo(w * 0.34f, h * 0.5f); lineTo(w * 0.64f, h * 0.8f) }
++                drawPath(c, tint, style = line)
++            }
++            Glyph.Plus -> {
++                seg(0.5f, 0.2f, 0.5f, 0.8f)
++                seg(0.2f, 0.5f, 0.8f, 0.5f)
++            }
++        }
++    }
++}
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt
+index d3cd7f4..985f6b2 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt
+@@ -9,9 +9,8 @@ import androidx.compose.runtime.*
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.unit.dp
+ import com.example.mallmap.data.Repo
+-import com.example.mallmap.data.Site
+ 
+-private fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\x3c").replace("\n", " ") + "\""
++internal fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\x3c").replace("\n", " ") + "\""
+ 
+ private fun mapHtml(): String {
+     val sites = Repo.sites.joinToString(",") { "[${it.id},${it.lat},${it.lng},${js(it.name)},${js(it.address)}]" }
+@@ -43,31 +42,19 @@ function locate(){if(pos)map.setView(pos,17);else say('Menunggu sinyal lokasi...
+ </script>"""
+ }
+ 
+-/** Halaman utama: peta. Panel gedung di samping (landscape) atau di bawah (portrait). */
++/**
++ * Halaman utama: peta untuk semua pengunjung. Panel gedung di samping (landscape) atau di bawah (portrait).
++ * Pengelolaan tempat, lantai, venue, event, dan videotron ada di menu Admin, bukan di sini.
++ */
+ @Composable
+-fun HomeMapScreen(isAdmin: Boolean, onVenues: () -> Unit, onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: () -> Unit) {
++fun HomeMapScreen(onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: () -> Unit) {
+     var siteId by remember { mutableStateOf<Int?>(null) }
+-    var place by remember { mutableStateOf<Site?>(null) }
+-    var form by remember { mutableStateOf<Site?>(null) }
+     val html = remember(Repo.sites.toList()) { mapHtml() }
+     val onMessage: (String) -> Unit = remember {
+-        { m ->
+-            if (m.startsWith("site:")) { siteId = m.removePrefix("site:").toIntOrNull(); place = null }
+-            val p = m.removePrefix("place:").split("|")
+-            if (m.startsWith("place:") && p.size == 4) {
+-                siteId = null
+-                place = Site(0, p[2], "mall", p[3], p[0].toDouble(), p[1].toDouble())
+-            }
+-        }
++        { m -> if (m.startsWith("site:")) siteId = m.removePrefix("site:").toIntOrNull() }
+     }
+     val map: @Composable (Modifier) -> Unit = { HtmlView(html, it, onMessage) }
+     val panel: @Composable (Modifier) -> Unit = { modifier ->
+-        if (siteId == null) place?.let { p ->
+-            Column(modifier.padding(12.dp)) {
+-                Text(p.name, style = MaterialTheme.typography.titleMedium)
+-                Button(onClick = { form = p }) { Text("Tambahkan tempat ini") }
+-            }
+-        }
+         Repo.sites.firstOrNull { it.id == siteId }?.let { site ->
+             val floors = Repo.floorsOf(site.id)
+             var floor by remember(site.id) { mutableStateOf(floors.firstOrNull()) }
+@@ -80,24 +67,6 @@ fun HomeMapScreen(isAdmin: Boolean, onVenues: () -> Unit, onFloorPlan: (Int) ->
+                         TextButton(onClick = { siteId = null }) { Text("Tutup") }
+                     }
+                     ChipRow(floors, floor, { it.name }) { floor = it }
+-                    if (isAdmin) {
+-                        Row {
+-                            TextButton(onClick = { form = site }) { Text("Ubah tempat") }
+-                            TextButton(onClick = { Repo.deleteSite(site.id); siteId = null }) { Text("Hapus tempat") }
+-                        }
+-                        Row {
+-                            TextButton(onClick = { Repo.addFloor(site.id); floor = Repo.floorsOf(site.id).last() }) { Text("+ Lantai") }
+-                            floor?.let { f ->
+-                                TextButton(onClick = { Repo.deleteFloor(f.id); floor = Repo.floorsOf(site.id).firstOrNull() }) { Text("Hapus lantai") }
+-                            }
+-                        }
+-                        floor?.let { f ->
+-                            Row {
+-                                TextButton(onClick = onVenues) { Text("Kelola venue") }
+-                                TextButton(onClick = { Repo.addVideotron(f.id) }) { Text("+ Videotron") }
+-                            }
+-                        }
+-                    }
+                 }
+                 items(Repo.venues.filter { it.floorId == floor?.id }) { v ->
+                     Card(Modifier.fillMaxWidth().clickable { onVenue(v.id) }) { Text(v.name, Modifier.padding(12.dp)) }
+@@ -108,27 +77,14 @@ fun HomeMapScreen(isAdmin: Boolean, onVenues: () -> Unit, onFloorPlan: (Int) ->
+             }
+         }
+     }
+-    form?.let { initial ->
+-        var name by remember(initial) { mutableStateOf(initial.name) }
+-        var address by remember(initial) { mutableStateOf(initial.address) }
+-        FormDialog("Data tempat", null, onDismiss = { form = null }, onSave = {
+-            if (name.isNotBlank()) {
+-                Repo.saveSite(initial.copy(name = name.trim(), address = address.trim()))
+-                form = null; place = null
+-            }
+-        }) {
+-            OutlinedTextField(name, { name = it }, label = { Text("Nama") })
+-            OutlinedTextField(address, { address = it }, label = { Text("Alamat") })
+-        }
+-    }
+     AppScaffold("Interactive Mapping") { pad ->
+         BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
+             if (maxWidth > maxHeight) Row {
+-                if (form == null) map(Modifier.weight(1f).fillMaxHeight()) else Spacer(Modifier.weight(1f))
+-                if (siteId != null || (isAdmin && place != null)) panel(Modifier.width(300.dp).fillMaxHeight())
++                map(Modifier.weight(1f).fillMaxHeight())
++                if (siteId != null) panel(Modifier.width(300.dp).fillMaxHeight())
+             } else Column {
+-                if (form == null) map(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
+-                if (siteId != null || (isAdmin && place != null)) panel(Modifier.weight(1f).fillMaxWidth())
++                map(Modifier.weight(1f).fillMaxWidth())
++                if (siteId != null) panel(Modifier.weight(1f).fillMaxWidth())
+             }
+         }
+     }
+@@ -174,15 +130,22 @@ next()</script>"""
+ @Composable
+ fun VideotronScreen(onBack: () -> Unit) {
+     var vtId by remember { mutableStateOf(Repo.videotrons.firstOrNull()?.id ?: 0) }
+-    val list = Repo.schedules.filter { it.videotronId == vtId }.sortedBy { it.playOrder }
+     val schedule: @Composable (Modifier) -> Unit = { modifier ->
+         LazyColumn(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+             item { ChipRow(Repo.videotrons, Repo.videotrons.firstOrNull { it.id == vtId }, { it.name }) { vtId = it.id } }
+-            items(list) { s ->
++            items(Repo.blocksOf(vtId)) { b ->
+                 Card(Modifier.fillMaxWidth()) {
+-                    Column(Modifier.padding(12.dp)) {
+-                        Text(Repo.adContents.firstOrNull { it.id == s.adContentId }?.title ?: "-")
+-                        Text("Setiap hari ${s.startAt} sampai ${s.endAt}", style = MaterialTheme.typography.bodySmall)
++                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                        Column(Modifier.width(56.dp)) {
++                            Text(b.start, style = MaterialTheme.typography.titleSmall)
++                            Text(b.end, style = MaterialTheme.typography.bodySmall)
++                        }
++                        Column(Modifier.weight(1f)) {
++                            b.schedules.forEach { s ->
++                                Text(Repo.adContents.firstOrNull { it.id == s.adContentId }?.title ?: "-")
++                            }
++                            Text("Berulang setiap hari", style = MaterialTheme.typography.bodySmall)
++                        }
+                     }
+                 }
+             }
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/Theme.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/Theme.kt
+new file mode 100644
+index 0000000..1c21f09
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/Theme.kt
+@@ -0,0 +1,62 @@
++package com.example.mallmap.ui
++
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Shapes
++import androidx.compose.material3.lightColorScheme
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++
++/** Palet bernuansa aplikasi peta (biru jalan, hijau taman, kuning, merah penanda). */
++object MapsColors {
++    val Blue = Color(0xFF1A73E8)
++    val BlueDark = Color(0xFF1558B0)
++    val BlueLight = Color(0xFFE8F0FE)
++    val Green = Color(0xFF188038)
++    val GreenLight = Color(0xFFE6F4EA)
++    val Yellow = Color(0xFFF9AB00)
++    val YellowLight = Color(0xFFFEF7E0)
++    val Red = Color(0xFFD93025)
++    val RedLight = Color(0xFFFCE8E6)
++    val Ink = Color(0xFF202124)
++    val Muted = Color(0xFF5F6368)
++    val Line = Color(0xFFDADCE0)
++    val Canvas = Color(0xFFF8F9FA)
++}
++
++private val MapsScheme = lightColorScheme(
++    primary = MapsColors.Blue,
++    onPrimary = Color.White,
++    primaryContainer = MapsColors.BlueLight,
++    onPrimaryContainer = Color(0xFF0B3D91),
++    secondary = MapsColors.Muted,
++    secondaryContainer = Color(0xFFE8EAED),
++    onSecondaryContainer = MapsColors.Ink,
++    tertiary = MapsColors.Green,
++    tertiaryContainer = MapsColors.GreenLight,
++    onTertiaryContainer = Color(0xFF0D652D),
++    error = MapsColors.Red,
++    errorContainer = MapsColors.RedLight,
++    background = MapsColors.Canvas,
++    onBackground = MapsColors.Ink,
++    surface = Color.White,
++    onSurface = MapsColors.Ink,
++    surfaceVariant = Color(0xFFF1F3F4),
++    onSurfaceVariant = MapsColors.Muted,
++    outline = Color(0xFF9AA0A6),
++    outlineVariant = MapsColors.Line,
++)
++
++@Composable
++fun MapsTheme(content: @Composable () -> Unit) {
++    MaterialTheme(
++        colorScheme = MapsScheme,
++        shapes = Shapes(
++            small = RoundedCornerShape(8.dp),
++            medium = RoundedCornerShape(12.dp),
++            large = RoundedCornerShape(16.dp),
++        ),
++        content = content,
++    )
++}
+diff --git a/shared/src/commonTest/kotlin/com/example/mallmap/AdminLogicTest.kt b/shared/src/commonTest/kotlin/com/example/mallmap/AdminLogicTest.kt
+new file mode 100644
+index 0000000..6861c5c
+--- /dev/null
++++ b/shared/src/commonTest/kotlin/com/example/mallmap/AdminLogicTest.kt
+@@ -0,0 +1,59 @@
++package com.example.mallmap
++
++import com.example.mallmap.data.MIN_PASSWORD_LENGTH
++import com.example.mallmap.data.dayRanges
++import com.example.mallmap.data.loopSeconds
++import com.example.mallmap.data.rangesOverlap
++import com.example.mallmap.data.validateEmail
++import com.example.mallmap.data.validateLatitude
++import com.example.mallmap.data.validateLongitude
++import com.example.mallmap.data.validatePassword
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertFalse
++import kotlin.test.assertNotNull
++import kotlin.test.assertNull
++import kotlin.test.assertTrue
++
++class AdminLogicTest {
++    @Test fun emailValid() {
++        assertNull(validateEmail("admin@mallmap.test"))
++        assertNull(validateEmail("nama.belakang+tag@gmail.com"))
++        assertNull(validateEmail("  x@gmail.com "))
++    }
++
++    @Test fun emailInvalid() {
++        assertNotNull(validateEmail(""))
++        assertTrue(validateEmail("adminmallmap.test")!!.contains("@"))
++        assertNotNull(validateEmail("a@b"))
++        assertNotNull(validateEmail("a@@b.com"))
++        assertNotNull(validateEmail("a b@gmail.com"))
++    }
++
++    @Test fun passwordMinimumLength() {
++        assertEquals(8, MIN_PASSWORD_LENGTH)
++        assertNull(validatePassword("admin123"))
++        assertNotNull(validatePassword("1234567"))
++        assertNotNull(validatePassword(""))
++    }
++
++    @Test fun coordinates() {
++        assertEquals(-7.25, validateLatitude("-7.25"))
++        assertNull(validateLatitude("91"))
++        assertEquals(112.7, validateLongitude("112.7"))
++        assertNull(validateLongitude("abc"))
++    }
++
++    @Test fun scheduleBlocksMayTouchButNotOverlap() {
++        assertFalse(rangesOverlap(dayRanges("06:00", "12:00"), dayRanges("12:00", "18:00")))
++        assertTrue(rangesOverlap(dayRanges("06:00", "12:30"), dayRanges("12:00", "18:00")))
++    }
++
++    @Test fun scheduleBlocksAcrossMidnight() {
++        assertTrue(rangesOverlap(dayRanges("18:00", "06:00"), dayRanges("05:00", "07:00")))
++        assertFalse(rangesOverlap(dayRanges("18:00", "06:00"), dayRanges("06:00", "18:00")))
++        assertFalse(rangesOverlap(dayRanges("18:00", "00:00"), dayRanges("00:00", "06:00")))
++    }
++
++    @Test fun loopDuration() = assertEquals(25, loopSeconds(listOf(10, 15)))
++}

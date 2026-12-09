@@ -9,9 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.mallmap.data.Repo
-import com.example.mallmap.data.Site
 
-private fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\x3c").replace("\n", " ") + "\""
+internal fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\x3c").replace("\n", " ") + "\""
 
 private fun mapHtml(): String {
     val sites = Repo.sites.joinToString(",") { "[${it.id},${it.lat},${it.lng},${js(it.name)},${js(it.address)}]" }
@@ -43,31 +42,19 @@ function locate(){if(pos)map.setView(pos,17);else say('Menunggu sinyal lokasi...
 </script>"""
 }
 
-/** Halaman utama: peta. Panel gedung di samping (landscape) atau di bawah (portrait). */
+/**
+ * Halaman utama: peta untuk semua pengunjung. Panel gedung di samping (landscape) atau di bawah (portrait).
+ * Pengelolaan tempat, lantai, venue, event, dan videotron ada di menu Admin, bukan di sini.
+ */
 @Composable
-fun HomeMapScreen(isAdmin: Boolean, onVenues: () -> Unit, onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: () -> Unit) {
+fun HomeMapScreen(onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: () -> Unit) {
     var siteId by remember { mutableStateOf<Int?>(null) }
-    var place by remember { mutableStateOf<Site?>(null) }
-    var form by remember { mutableStateOf<Site?>(null) }
     val html = remember(Repo.sites.toList()) { mapHtml() }
     val onMessage: (String) -> Unit = remember {
-        { m ->
-            if (m.startsWith("site:")) { siteId = m.removePrefix("site:").toIntOrNull(); place = null }
-            val p = m.removePrefix("place:").split("|")
-            if (m.startsWith("place:") && p.size == 4) {
-                siteId = null
-                place = Site(0, p[2], "mall", p[3], p[0].toDouble(), p[1].toDouble())
-            }
-        }
+        { m -> if (m.startsWith("site:")) siteId = m.removePrefix("site:").toIntOrNull() }
     }
     val map: @Composable (Modifier) -> Unit = { HtmlView(html, it, onMessage) }
     val panel: @Composable (Modifier) -> Unit = { modifier ->
-        if (siteId == null) place?.let { p ->
-            Column(modifier.padding(12.dp)) {
-                Text(p.name, style = MaterialTheme.typography.titleMedium)
-                Button(onClick = { form = p }) { Text("Tambahkan tempat ini") }
-            }
-        }
         Repo.sites.firstOrNull { it.id == siteId }?.let { site ->
             val floors = Repo.floorsOf(site.id)
             var floor by remember(site.id) { mutableStateOf(floors.firstOrNull()) }
@@ -80,24 +67,6 @@ fun HomeMapScreen(isAdmin: Boolean, onVenues: () -> Unit, onFloorPlan: (Int) -> 
                         TextButton(onClick = { siteId = null }) { Text("Tutup") }
                     }
                     ChipRow(floors, floor, { it.name }) { floor = it }
-                    if (isAdmin) {
-                        Row {
-                            TextButton(onClick = { form = site }) { Text("Ubah tempat") }
-                            TextButton(onClick = { Repo.deleteSite(site.id); siteId = null }) { Text("Hapus tempat") }
-                        }
-                        Row {
-                            TextButton(onClick = { Repo.addFloor(site.id); floor = Repo.floorsOf(site.id).last() }) { Text("+ Lantai") }
-                            floor?.let { f ->
-                                TextButton(onClick = { Repo.deleteFloor(f.id); floor = Repo.floorsOf(site.id).firstOrNull() }) { Text("Hapus lantai") }
-                            }
-                        }
-                        floor?.let { f ->
-                            Row {
-                                TextButton(onClick = onVenues) { Text("Kelola venue") }
-                                TextButton(onClick = { Repo.addVideotron(f.id) }) { Text("+ Videotron") }
-                            }
-                        }
-                    }
                 }
                 items(Repo.venues.filter { it.floorId == floor?.id }) { v ->
                     Card(Modifier.fillMaxWidth().clickable { onVenue(v.id) }) { Text(v.name, Modifier.padding(12.dp)) }
@@ -108,27 +77,14 @@ fun HomeMapScreen(isAdmin: Boolean, onVenues: () -> Unit, onFloorPlan: (Int) -> 
             }
         }
     }
-    form?.let { initial ->
-        var name by remember(initial) { mutableStateOf(initial.name) }
-        var address by remember(initial) { mutableStateOf(initial.address) }
-        FormDialog("Data tempat", null, onDismiss = { form = null }, onSave = {
-            if (name.isNotBlank()) {
-                Repo.saveSite(initial.copy(name = name.trim(), address = address.trim()))
-                form = null; place = null
-            }
-        }) {
-            OutlinedTextField(name, { name = it }, label = { Text("Nama") })
-            OutlinedTextField(address, { address = it }, label = { Text("Alamat") })
-        }
-    }
     AppScaffold("Interactive Mapping") { pad ->
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
             if (maxWidth > maxHeight) Row {
-                if (form == null) map(Modifier.weight(1f).fillMaxHeight()) else Spacer(Modifier.weight(1f))
-                if (siteId != null || (isAdmin && place != null)) panel(Modifier.width(300.dp).fillMaxHeight())
+                map(Modifier.weight(1f).fillMaxHeight())
+                if (siteId != null) panel(Modifier.width(300.dp).fillMaxHeight())
             } else Column {
-                if (form == null) map(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
-                if (siteId != null || (isAdmin && place != null)) panel(Modifier.weight(1f).fillMaxWidth())
+                map(Modifier.weight(1f).fillMaxWidth())
+                if (siteId != null) panel(Modifier.weight(1f).fillMaxWidth())
             }
         }
     }
@@ -174,15 +130,22 @@ next()</script>"""
 @Composable
 fun VideotronScreen(onBack: () -> Unit) {
     var vtId by remember { mutableStateOf(Repo.videotrons.firstOrNull()?.id ?: 0) }
-    val list = Repo.schedules.filter { it.videotronId == vtId }.sortedBy { it.playOrder }
     val schedule: @Composable (Modifier) -> Unit = { modifier ->
         LazyColumn(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item { ChipRow(Repo.videotrons, Repo.videotrons.firstOrNull { it.id == vtId }, { it.name }) { vtId = it.id } }
-            items(list) { s ->
+            items(Repo.blocksOf(vtId)) { b ->
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(Repo.adContents.firstOrNull { it.id == s.adContentId }?.title ?: "-")
-                        Text("Setiap hari ${s.startAt} sampai ${s.endAt}", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.width(56.dp)) {
+                            Text(b.start, style = MaterialTheme.typography.titleSmall)
+                            Text(b.end, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            b.schedules.forEach { s ->
+                                Text(Repo.adContents.firstOrNull { it.id == s.adContentId }?.title ?: "-")
+                            }
+                            Text("Berulang setiap hari", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }

@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.layout.size
@@ -87,10 +88,11 @@ fun AppScaffold(
                             }
                         }
                     } else if (onBack != null) {
-                        TextButton(onClick = onBack) { Text("<") }
+                        IconButton(onClick = onBack) { GlyphIcon(Glyph.Back, MaterialTheme.colorScheme.onSurface) }
                     }
                 },
                 actions = actions,
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
             )
         },
         floatingActionButton = fab,
@@ -127,6 +129,20 @@ fun FormDialog(
             }
         },
         confirmButton = { Button(onClick = onSave) { Text("Simpan") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+    )
+}
+
+// ---------- Dialog konfirmasi (untuk hapus yang ikut menghapus data turunan) ----------
+@Composable
+fun ConfirmDialog(title: String, message: String, confirmLabel: String = "Hapus", onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(confirmLabel, color = MaterialTheme.colorScheme.error) }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
     )
 }

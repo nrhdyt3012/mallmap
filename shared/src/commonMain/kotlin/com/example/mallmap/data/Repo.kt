@@ -74,11 +74,15 @@ object Repo {
         Event(3, 8, "Band Tipe-X Live", "Penampilan band live.", dt(2026, 12, 12, 19, 0), dt(2026, 12, 12, 21, 0)),
         Event(4, 9, "Nonton Bareng Premiere", "Pemutaran perdana film terbaru.", dt(2026, 12, 18, 19, 0), dt(2026, 12, 18, 22, 0)),
     )
-    // Jam tayang harian "HH:mm". Iklan yang jamnya beririsan diputar bergantian.
+    // Jadwal tayang harian per videotron. Satu blok (jam mulai-selesai) berisi playlist yang diputar berulang.
+    // Blok pada satu videotron tidak boleh beririsan; blok boleh melewati tengah malam (mis. 18:00-06:00).
     val schedules = mutableStateListOf(
-        AdSchedule(1, 1, 1, "06:00", "23:59", 1),
-        AdSchedule(2, 1, 2, "06:00", "18:00", 2),
-        AdSchedule(3, 1, 3, "18:00", "06:00", 3),
+        AdSchedule(1, 1, 1, "06:00", "12:00", 1),
+        AdSchedule(2, 1, 2, "06:00", "12:00", 2),
+        AdSchedule(3, 1, 2, "12:00", "18:00", 1),
+        AdSchedule(4, 1, 3, "12:00", "18:00", 2),
+        AdSchedule(5, 1, 3, "18:00", "06:00", 1),
+        AdSchedule(6, 1, 1, "18:00", "06:00", 2),
     )
 
     private fun p2(n: Int) = n.toString().padStart(2, '0')
@@ -126,16 +130,34 @@ object Repo {
     }
     fun deleteEvent(id: Int) { events.removeAll { it.id == id } }
 
-    /** Jadwal bentrok bila rentang waktunya beririsan pada videotron yang sama (batas yang menempel boleh). */
-    fun hasOverlap(videotronId: Int, start: String, end: String, ignoreId: Int = 0) =
-        schedules.any { it.videotronId == videotronId && it.id != ignoreId && start < it.endAt && end > it.startAt }
+    // ---- Jadwal tayang videotron (blok waktu) ----
+    /** Blok tayang suatu videotron, urut dari jam mulai paling awal. */
+    fun blocksOf(videotronId: Int): List<ScheduleBlock> =
+        schedules.filter { it.videotronId == videotronId }
+            .groupBy { it.startAt to it.endAt }
+            .map { (k, v) -> ScheduleBlock(videotronId, k.first, k.second, v.sortedBy { it.playOrder }) }
+            .sortedBy { it.start }
 
-    fun saveSchedule(s: AdSchedule) {
-        if (s.id == 0) { schedules.add(s.copy(id = (schedules.maxOfOrNull { it.id } ?: 0) + 1)); return }
-        val i = schedules.indexOfFirst { it.id == s.id }
-        if (i >= 0) schedules[i] = s
+    /** True bila rentang jam beririsan dengan blok lain di videotron yang sama (blok yang sedang diubah diabaikan). */
+    fun blockOverlaps(videotronId: Int, start: String, end: String, ignore: ScheduleBlock? = null): Boolean {
+        val mine = dayRanges(start, end)
+        return blocksOf(videotronId).any { b ->
+            val same = ignore != null && b.start == ignore.start && b.end == ignore.end
+            !same && rangesOverlap(mine, dayRanges(b.start, b.end))
+        }
     }
-    fun deleteSchedule(id: Int) { schedules.removeAll { it.id == id } }
+
+    /** Simpan satu blok: menggantikan blok lama (bila ada) dengan playlist baru sesuai urutan [adIds]. */
+    fun saveBlock(videotronId: Int, old: ScheduleBlock?, start: String, end: String, adIds: List<Int>) {
+        if (old != null) schedules.removeAll { s -> s.id in old.schedules.map { it.id } }
+        adIds.forEachIndexed { i, adId ->
+            schedules.add(AdSchedule(next(schedules.map { it.id }), videotronId, adId, start, end, i + 1))
+        }
+    }
+    fun deleteBlock(block: ScheduleBlock) {
+        val ids = block.schedules.map { it.id }
+        schedules.removeAll { it.id in ids }
+    }
 
     // ---- Tempat, lantai, konten ----
     private fun next(ids: List<Int>) = (ids.maxOrNull() ?: 0) + 1
@@ -173,6 +195,10 @@ object Repo {
     fun addVideotron(floorId: Int) {
         val id = next(videotrons.map { it.id })
         videotrons.add(Videotron(id, floorId, "Videotron $id", floor(floorId).name, 950f, 230f))
+    }
+    fun deleteVideotron(id: Int) {
+        schedules.removeAll { it.videotronId == id }
+        videotrons.removeAll { it.id == id }
     }
     fun saveAd(a: AdContent) {
         val i = adContents.indexOfFirst { it.id == a.id }
