@@ -133,25 +133,3 @@ fun VenueDetailScreen(venueId: Int, onBack: () -> Unit, onMap: () -> Unit) {
         }
     }
 }
-
-/** 6. Daftar event per lokasi. */
-@Composable
-fun EventsScreen(siteId: Int, onBack: () -> Unit) {
-    val events = Repo.eventsOfSite(siteId)
-    AppScaffold(title = "Event", onBack = onBack) { pad ->
-        LazyColumn(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(events) { e ->
-                val venue = Repo.venue(e.venueId)
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(e.title, fontWeight = FontWeight.Bold)
-                        Text("${venue?.name ?: "-"} - ${venue?.let { Repo.floor(it.floorId).name } ?: ""}", style = MaterialTheme.typography.bodySmall)
-                        Text("${e.startAt} - ${e.endAt}", style = MaterialTheme.typography.bodySmall)
-                        Text(e.description)
-                    }
-                }
-            }
-            if (events.isEmpty()) item { Text("Belum ada event.") }
-        }
-    }
-}

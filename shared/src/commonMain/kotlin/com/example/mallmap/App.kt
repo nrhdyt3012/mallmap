@@ -123,7 +123,7 @@ fun App() {
                     onEvents = { push(Screen.EventsScr(s.siteId)) },
                 )
                 is Screen.SearchScr -> SearchScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
-                is Screen.EventsScr -> EventsScreen(s.siteId, ::back)
+                is Screen.EventsScr -> EventsScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
                 is Screen.VenueScr -> VenueDetailScreen(
                     s.venueId, onBack = ::back,
                     onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },

@@ -1,19 +1,28 @@
 package com.example.mallmap.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.mallmap.data.AdContent
+import androidx.compose.ui.unit.sp
+import com.example.mallmap.data.BLOCK_GRACE_SECONDS
 import com.example.mallmap.data.MediaKind
 import com.example.mallmap.data.Repo
+import com.example.mallmap.data.ScheduleBlock
+import com.example.mallmap.data.Videotron
 import com.example.mallmap.data.mediaKindOf
 import com.example.mallmap.data.youtubeId
-import com.example.mallmap.data.BLOCK_GRACE_SECONDS
 
 internal fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\x3c").replace("\n", " ") + "\""
 
@@ -95,27 +104,11 @@ fun HomeMapScreen(onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotro
     }
 }
 
-@Composable
-fun AllEventsScreen(onVenue: (Int) -> Unit) {
-    AppScaffold("Event di Surabaya") { pad ->
-        LazyColumn(Modifier.padding(pad).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(Repo.events.sortedBy { it.startAt }) { e ->
-                val v = Repo.venue(e.venueId)
-                Card(Modifier.fillMaxWidth().clickable { v?.let { onVenue(it.id) } }) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(e.title, style = MaterialTheme.typography.titleMedium)
-                        Text(v?.let { "${it.name}, ${Repo.siteOfFloor(it.floorId).name}" } ?: "-")
-                        Text("${e.startAt} sampai ${e.endAt}", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
  * Pemutar videotron: memutar bergantian semua konten yang jam tayangnya mencakup jam perangkat saat ini.
  * Mendukung video (mp4), audio (mp3), foto, dan YouTube (iframe embed).
+ * Video/audio/YouTube diputar sampai selesai; durationSec hanyalah batas maksimal (pengaman bila macet atau terlalu panjang).
+ * Foto tampil sepanjang durationSec. Konten yang sedang tayang saat jam blok berakhir boleh selesai, paling lama BLOCK_GRACE_SECONDS.
  * Bilah kontrol: putar/jeda, kecepatan, bisukan, layar penuh (layar penuh diurus Compose lewat pesan "fs:1"/"fs:0").
  */
 private fun playerHtml(videotronId: Int): String {
@@ -140,7 +133,7 @@ body{display:flex;flex-direction:column}
 <div id="st"></div>
 <div id="bar"><button id="pp">&#10074;&#10074;</button><span id="t"></span><button id="sp">1x</button><button id="mu">Suara</button><button id="fs">&#9974;</button></div>
 <script>
-var L=[${'$'}items],i=0,rate=1,muted=true,userMute=null,playing=true,fsOn=false,el=null,yt=null,tok=0,timer=null,GRACE=${'$'}BLOCK_GRACE_SECONDS;
+var L=[$items],i=0,rate=1,muted=true,userMute=null,playing=true,fsOn=false,el=null,yt=null,tok=0,timer=null,GRACE=$BLOCK_GRACE_SECONDS;
 var RATES=[0.5,1,1.25,1.5,2];
 function g(x){return document.getElementById(x)}
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
@@ -181,55 +174,173 @@ tick()
 </script>"""
 }
 
-private fun kindLabel(a: AdContent) = mediaKindOf(a.videoUrl, a.isImage).label
+private fun kindColors(k: MediaKind): Pair<Color, Color> = when (k) {
+    MediaKind.VIDEO -> MapsColors.Blue to MapsColors.BlueLight
+    MediaKind.YOUTUBE -> MapsColors.Red to MapsColors.RedLight
+    MediaKind.AUDIO -> MapsColors.Green to MapsColors.GreenLight
+    MediaKind.IMAGE -> Color(0xFFB06000) to MapsColors.YellowLight
+}
 
 /**
- * Layar videotron: pemutar penuh dari kiri ke kanan di atas, jadwal tayang di bawahnya (bisa di-scroll).
- * Tombol layar penuh pada pemutar menyembunyikan app bar dan jadwal.
+ * Layar videotron untuk tamu: (1) cari dan pilih videotron, (2) pemutar penuh dari kiri ke kanan di atas,
+ * jadwal tayang di bawahnya (bisa di-scroll). Layar penuh menyembunyikan app bar dan jadwal.
  */
 @Composable
 fun VideotronScreen(onBack: () -> Unit) {
-    var vtId by remember { mutableStateOf(Repo.videotrons.firstOrNull()?.id ?: 0) }
+    var selectedId by remember { mutableIntStateOf(0) }
+    var query by remember { mutableStateOf("") }
     var fullscreen by remember { mutableStateOf(false) }
     val onMessage: (String) -> Unit = remember { { m -> if (m.startsWith("fs:")) fullscreen = m == "fs:1" } }
+    val vt = Repo.videotrons.firstOrNull { it.id == selectedId }
 
-    AppScaffold("Videotron", onBack, showBar = !fullscreen) { pad ->
-        BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
-            // Tinggi pemutar 16:9 dari lebar layar, dibatasi 60% tinggi supaya jadwal tetap terlihat saat landscape.
-            val playerHeight = minOf(maxWidth * 9f / 16f, maxHeight * 0.6f)
-            Column(Modifier.fillMaxSize()) {
-                HtmlView(
-                    playerHtml(vtId),
-                    if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(playerHeight),
-                    onMessage,
+    AppScaffold(
+        title = vt?.name ?: "Videotron",
+        onBack = if (vt != null) ({ selectedId = 0; fullscreen = false }) else onBack,
+        actions = { if (vt != null) TextButton(onClick = { selectedId = 0; fullscreen = false }) { Text("Ganti") } },
+        showBar = !fullscreen,
+    ) { pad ->
+        if (vt == null) VideotronPicker(pad, query, { query = it }) { selectedId = it.id }
+        else VideotronPlayer(pad, vt, fullscreen, onMessage)
+    }
+}
+
+@Composable
+private fun VideotronPicker(pad: PaddingValues, query: String, onQuery: (String) -> Unit, onPick: (Videotron) -> Unit) {
+    val q = query.trim()
+    // Hasil langsung berubah tiap huruf diketik: cocok dengan nama, deskripsi lokasi, lantai, atau nama tempat.
+    val results = Repo.videotrons.filter { v ->
+        q.isEmpty() || listOf(v.name, v.locationDesc, Repo.floor(v.floorId).name, Repo.siteOfFloor(v.floorId).name)
+            .any { it.contains(q, ignoreCase = true) }
+    }
+    Column(Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas)) {
+        Column(
+            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))).padding(16.dp),
+        ) {
+            Text("Pilih videotron", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Ketik nama atau lokasi untuk mencari", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                query, onQuery, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Cari videotron...") },
+                shape = RoundedCornerShape(14.dp),
+                trailingIcon = if (query.isNotEmpty()) ({ TextButton(onClick = { onQuery("") }) { Text("Hapus") } }) else null,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                    focusedBorderColor = Color.White, unfocusedBorderColor = Color.White,
+                ),
+            )
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Text(
+                    if (q.isEmpty()) "${results.size} videotron" else "${results.size} hasil untuk \"$q\"",
+                    style = MaterialTheme.typography.labelMedium, color = MapsColors.Muted,
                 )
-                if (!fullscreen) LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item { ChipRow(Repo.videotrons, Repo.videotrons.firstOrNull { it.id == vtId }, { it.name }) { vtId = it.id } }
-                    item { Text("Jadwal tayang", style = MaterialTheme.typography.titleMedium) }
-                    val blocks = Repo.blocksOf(vtId)
-                    if (blocks.isEmpty()) item { Text("Belum ada jadwal untuk videotron ini.") }
-                    items(blocks) { b ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Column(Modifier.width(56.dp)) {
-                                    Text(b.start, style = MaterialTheme.typography.titleSmall)
-                                    Text(b.end, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    b.schedules.forEach { s ->
-                                        val ad = Repo.adContents.firstOrNull { it.id == s.adContentId }
-                                        Text(if (ad == null) "-" else "${ad.title} (${kindLabel(ad)})")
-                                    }
-                                    Text("Berulang setiap hari", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
+            }
+            if (results.isEmpty()) item { Text("Tidak ada videotron yang cocok.", color = MapsColors.Muted) }
+            items(results, key = { it.id }) { v -> VideotronOption(v) { onPick(v) } }
+        }
+    }
+}
+
+@Composable
+private fun VideotronOption(v: Videotron, onClick: () -> Unit) {
+    val floor = Repo.floor(v.floorId)
+    val site = Repo.siteOfFloor(v.floorId)
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MapsColors.BlueLight), contentAlignment = Alignment.Center) {
+                Text("\u25B6\uFE0E", color = MapsColors.Blue, fontSize = 18.sp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(v.name, fontWeight = FontWeight.Bold)
+                Text("${site.name} \u00B7 ${floor.name}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+                if (v.locationDesc.isNotBlank()) Text(v.locationDesc, style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+            }
+            Text("\u203A", fontSize = 26.sp, color = MapsColors.Blue)
+        }
+    }
+}
+
+@Composable
+private fun VideotronPlayer(pad: PaddingValues, vt: Videotron, fullscreen: Boolean, onMessage: (String) -> Unit) {
+    val html = playerHtml(vt.id)
+    BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
+        // Tinggi pemutar 16:9 dari lebar layar, dibatasi 60% tinggi supaya jadwal tetap terlihat saat landscape.
+        val playerHeight = minOf(maxWidth * 9f / 16f, maxHeight * 0.6f)
+        Column(Modifier.fillMaxSize()) {
+            HtmlView(
+                html,
+                if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(playerHeight),
+                onMessage,
+            )
+            if (!fullscreen) LazyColumn(
+                Modifier.weight(1f).fillMaxWidth().background(MapsColors.Canvas),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { VideotronInfoCard(vt) }
+                item { Text("Jadwal tayang", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                val blocks = Repo.blocksOf(vt.id)
+                if (blocks.isEmpty()) item { Text("Belum ada jadwal untuk videotron ini.", color = MapsColors.Muted) }
+                items(blocks) { b -> ScheduleBlockCard(b) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideotronInfoCard(vt: Videotron) {
+    val floor = Repo.floor(vt.floorId)
+    val site = Repo.siteOfFloor(vt.floorId)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))).padding(16.dp),
+    ) {
+        Text(vt.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Text("${site.name} \u00B7 ${floor.name}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+        if (vt.locationDesc.isNotBlank()) Text(vt.locationDesc, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun ScheduleBlockCard(b: ScheduleBlock) {
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.width(64.dp).clip(RoundedCornerShape(12.dp)).background(MapsColors.BlueLight).padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(b.start, color = MapsColors.BlueDark, fontWeight = FontWeight.Bold)
+                Text("sampai", color = MapsColors.Muted, style = MaterialTheme.typography.labelSmall)
+                Text(b.end, color = MapsColors.BlueDark, fontWeight = FontWeight.Bold)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                b.schedules.forEach { s ->
+                    val ad = Repo.adContents.firstOrNull { it.id == s.adContentId }
+                    if (ad == null) Text("-") else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val kind = mediaKindOf(ad.videoUrl, ad.isImage)
+                        val (fg, bg) = kindColors(kind)
+                        Text(
+                            kind.label, color = fg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                        Text(ad.title, modifier = Modifier.weight(1f))
                     }
                 }
+                Text("Berulang setiap hari", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
             }
         }
     }
