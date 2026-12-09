@@ -164,7 +164,7 @@ private fun EventCard(e: Event, date: CalDate, palette: EventPalette, onVenue: (
     val place = listOfNotNull(venue?.name, venue?.let { Repo.floor(it.floorId).name }, site?.name).joinToString(" \u00B7 ")
 
     Card(
-        Modifier.fillMaxWidth().then(if (venue != null) Modifier.clickable { onVenue(venue.id) } else Modifier),
+        Modifier.fillMaxWidth(), // kartu event hanya informasi, tidak mengarah ke halaman lokasi
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),

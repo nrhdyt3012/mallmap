@@ -13,8 +13,10 @@ import org.w3c.dom.events.Event
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 actual fun HtmlView(html: String, modifier: Modifier, onMessage: (String) -> Unit) {
+    // Listener hanya dipasang sekali, jadi selalu panggil versi onMessage yang terbaru.
+    val latestOnMessage by rememberUpdatedState(onMessage)
     DisposableEffect(Unit) {
-        val listener: (Event) -> Unit = { e -> (e as MessageEvent).data?.toString()?.let(onMessage) }
+        val listener: (Event) -> Unit = { e -> (e as MessageEvent).data?.toString()?.let { latestOnMessage(it) } }
         window.addEventListener("message", listener)
         onDispose { window.removeEventListener("message", listener) }
     }

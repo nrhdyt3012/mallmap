@@ -31,24 +31,48 @@ private fun mapHtml(): String {
     return """<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<style>html,body,#m{height:100%;margin:0}#f{position:absolute;z-index:999;top:10px;left:50px;display:flex;gap:4px}#f input,#f button{position:static;padding:8px}#c{position:absolute;z-index:999;left:8px;bottom:24px;max-width:65%;background:#fff;color:#111;padding:10px;border-radius:8px;white-space:pre-line;display:none;font:13px sans-serif}button,#s{position:absolute;z-index:999;right:10px;padding:10px;background:#fff;color:#111;border:1px solid #999;border-radius:8px}button{bottom:28px}#s{top:56px;display:none}</style>
-<div id="m"></div><form id="f" onsubmit="find();return false"><input id="q" placeholder="Cari tempat"><button>Cari</button></form><div id="c"></div><div id="s"></div><button onclick="locate()">Lokasi saya</button>
+<style>html,body,#m{height:100%;margin:0}#f{position:absolute;z-index:999;top:10px;left:50px;display:flex;gap:4px}#f input,#f button{position:static;padding:8px}#sg{position:absolute;z-index:1000;top:52px;left:50px;right:10px;max-width:420px;background:#fff;color:#111;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.3);display:none;overflow:hidden;font:14px sans-serif}.i{padding:10px 12px;border-bottom:1px solid #eee;cursor:pointer}.i b{display:block}.i small{color:#5f6368}button,#s{position:absolute;z-index:999;right:10px;padding:10px;background:#fff;color:#111;border:1px solid #999;border-radius:8px}button{bottom:28px}#s{top:56px;display:none}</style>
+<div id="m"></div><form id="f" onsubmit="find();return false"><input id="q" placeholder="Cari tempat" autocomplete="off"><button>Cari</button></form><div id="sg"></div><div id="s"></div><button onclick="locate()">Lokasi saya</button>
 <script>
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
+var SITES=[$sites];
 var map=L.map('m').setView([-7.285,112.737],13),me,ring,pos;
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
-[$sites].forEach(function(p){L.marker([p[1],p[2]]).addTo(map).bindTooltip(p[3],{permanent:true}).on('click',function(){send('site:'+p[0]);show(p[1],p[2],p[3],p[4])})});
-var pin,line,seq=0,N='https://nominatim.openstreetmap.org/';
-function show(a,b,name,info){var n=++seq,c=document.getElementById('c');c.style.display='block';c.textContent=name+'\\n'+info;if(line)line.remove();
-if(!pos){c.textContent+='\\nAktifkan lokasi untuk melihat jarak';return}
-fetch('https://router.project-osrm.org/route/v1/driving/'+pos[1]+','+pos[0]+';'+b+','+a+'?overview=full&geometries=geojson').then(r=>r.json()).then(d=>{if(n!=seq)return;var r=d.routes[0];c.textContent+='\\n'+(r.distance/1000).toFixed(1)+' km, sekitar '+Math.ceil(r.duration/60)+' menit berkendara';line=L.geoJSON(r.geometry).addTo(map)}).catch(()=>{c.textContent+='\\nRute tidak tersedia'})}
-function place(d){if(!d.lat)return say('Tempat tidak ditemukan');var a=+d.lat,b=+d.lon,t=d.extratags||{},name=(d.name||d.display_name.split(',')[0]).split('|').join(' ');
-if(pin)pin.remove();pin=L.marker([a,b]).addTo(map);map.setView([a,b],17);say('');
-show(a,b,name,[d.display_name,t.opening_hours&&'Jam buka: '+t.opening_hours,t.phone,t.website].filter(Boolean).join('\\n'));
-send('place:'+a+'|'+b+'|'+name+'|'+d.display_name.split('|').join(' '))}
-function find(){fetch(N+'search?format=jsonv2&extratags=1&limit=1&viewbox=112.6,-7.18,112.85,-7.36&q='+encodeURIComponent(document.getElementById('q').value)).then(r=>r.json()).then(d=>place(d[0]||{})).catch(()=>say('Pencarian gagal'))}
-map.on('click',e=>fetch(N+'reverse?format=jsonv2&extratags=1&lat='+e.latlng.lat+'&lon='+e.latlng.lng).then(r=>r.json()).then(place).catch(()=>say('Gagal memuat info')));
+SITES.forEach(function(p){L.marker([p[1],p[2]]).addTo(map).bindTooltip(p[3],{permanent:true}).on('click',function(){pickSite(p)})});
+var pin,line,seq=0,N='https://nominatim.openstreetmap.org/',P='https://photon.komoot.io/api/',cur=[],sn=0,tm;
+var sg=document.getElementById('sg'),qi=document.getElementById('q');
+function clean(s){return String(s||'').split('|').join(' ')}
+function route(a,b){var n=++seq;if(line){line.remove();line=null}
+if(!pos){send('route:nopos');return}
+send('route:loading');
+fetch('https://router.project-osrm.org/route/v1/driving/'+pos[1]+','+pos[0]+';'+b+','+a+'?overview=full&geometries=geojson').then(function(r){return r.json()}).then(function(d){if(n!=seq)return;var r=d.routes[0];send('route:'+(r.distance/1000).toFixed(1)+'|'+Math.ceil(r.duration/60));line=L.geoJSON(r.geometry).addTo(map)}).catch(function(){if(n==seq)send('route:none')})}
+function pickSite(p){if(pin){pin.remove();pin=null}send('site:'+p[0]);route(p[1],p[2])}
+function go(a,b,name,addr,extra){if(pin)pin.remove();pin=L.marker([a,b]).addTo(map);map.setView([a,b],17);say('');
+send('place:'+a+'|'+b+'|'+clean(name)+'|'+clean(addr)+'|'+clean(extra));route(a,b)}
+function place(d){if(!d.lat)return say('Tempat tidak ditemukan');var t=d.extratags||{},name=(d.name||d.display_name.split(',')[0]);
+go(+d.lat,+d.lon,name,d.display_name,[t.opening_hours&&'Jam buka: '+t.opening_hours,t.phone,t.website].filter(Boolean).map(clean).join(' \u00B7 '))}
+function find(){if(cur.length){var c=cur[0];sg.style.display='none';c.pick();return}
+fetch(N+'search?format=jsonv2&extratags=1&limit=1&viewbox=112.6,-7.18,112.85,-7.36&q='+encodeURIComponent(qi.value)).then(function(r){return r.json()}).then(function(d){place(d[0]||{})}).catch(function(){say('Pencarian gagal')})}
+map.on('click',function(e){sg.style.display='none';fetch(N+'reverse?format=jsonv2&extratags=1&lat='+e.latlng.lat+'&lon='+e.latlng.lng).then(function(r){return r.json()}).then(place).catch(function(){say('Gagal memuat info')})});
 function say(t){var s=document.getElementById('s');s.textContent=t;s.style.display=t?'block':'none'}
+/* Saran pencarian real-time. Urutan: 1) kecocokan kata kunci (awal nama, awal kata, mengandung), 2) jarak terdekat. */
+function hav(a,b,c,d){var R=6371,x=(c-a)*Math.PI/180,y=(d-b)*Math.PI/180,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.sin(y/2)*Math.sin(y/2);return 2*R*Math.asin(Math.sqrt(h))}
+function ref(){return pos||[map.getCenter().lat,map.getCenter().lng]}
+function tier(name,v){var n=name.toLowerCase();if(n.indexOf(v)==0)return 0;if(n.indexOf(' '+v)>=0)return 1;if(n.indexOf(v)>=0)return 2;return 3}
+function sortS(l){return l.sort(function(a,b){return a.t-b.t||a.km-b.km})}
+function render(list){cur=list;sg.textContent='';if(!list.length){sg.style.display='none';return}
+list.forEach(function(it){var d=document.createElement('div');d.className='i';var b=document.createElement('b');b.textContent=it.name;var s=document.createElement('small');
+s.textContent=(it.local?'Terdaftar \u00B7 ':'')+it.sub+' \u00B7 '+it.km.toFixed(1)+' km';d.appendChild(b);d.appendChild(s);
+d.onclick=function(){sg.style.display='none';qi.value=it.name;it.pick()};sg.appendChild(d)});sg.style.display='block'}
+function suggest(v){var n=++sn,lv=v.toLowerCase(),o=ref();
+var loc=SITES.filter(function(p){return p[3].toLowerCase().indexOf(lv)>=0}).map(function(p){return{name:p[3],sub:p[4],km:hav(o[0],o[1],p[1],p[2]),t:tier(p[3],lv),local:1,pick:function(){pickSite(p);map.setView([p[1],p[2]],17)}}});
+render(sortS(loc));
+fetch(P+'?limit=8&lang=default&lat='+o[0]+'&lon='+o[1]+'&q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(d){if(n!=sn)return;
+var ex=(d.features||[]).map(function(f){var c=f.geometry.coordinates,p=f.properties||{},name=p.name||p.street||'';if(!name)return null;
+var sub=[p.name&&p.street?p.street+(p.housenumber?' '+p.housenumber:''):'',p.district,p.city,p.state].filter(Boolean).join(', ');
+return{name:name,sub:sub,km:hav(o[0],o[1],c[1],c[0]),t:tier(name,lv),pick:function(){go(c[1],c[0],name,[name,sub].filter(Boolean).join(', '),'')}}}).filter(Boolean);
+render(sortS(loc.concat(ex)).slice(0,8))}).catch(function(){})}
+qi.addEventListener('input',function(){clearTimeout(tm);var v=qi.value.trim();if(v.length<2){cur=[];sg.style.display='none';return}tm=setTimeout(function(){suggest(v)},250)});
 if(navigator.geolocation)navigator.geolocation.watchPosition(function(g){pos=[g.coords.latitude,g.coords.longitude];say('');
 if(!me){ring=L.circle(pos,{radius:g.coords.accuracy,weight:1}).addTo(map);me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
 me.setLatLng(pos);ring.setLatLng(pos).setRadius(g.coords.accuracy)},function(){say('Lokasi tidak tersedia. Izinkan akses lokasi.')},{enableHighAccuracy:true});
@@ -57,48 +81,58 @@ function locate(){if(pos)map.setView(pos,17);else say('Menunggu sinyal lokasi...
 }
 
 /**
- * Halaman utama: peta untuk semua pengunjung. Panel gedung di samping (landscape) atau di bawah (portrait).
- * Pengelolaan tempat, lantai, venue, event, dan videotron ada di menu Admin, bukan di sini.
+ * Halaman utama: peta untuk semua pengunjung. Kartu tempat di sisi kanan (landscape/web/tablet) atau di bawah (portrait).
+ * Klik tempat terdaftar -> kartu lengkap (lantai, event, videotron); klik tempat lain -> kartu ringkas (nama, alamat, jarak, waktu).
  */
 @Composable
-fun HomeMapScreen(onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: () -> Unit) {
-    var siteId by remember { mutableStateOf<Int?>(null) }
+fun HomeMapScreen(onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: (Int) -> Unit) {
+    var place by remember { mutableStateOf<PickedPlace?>(null) }
+    var route by remember { mutableStateOf<RouteState>(RouteState.Loading) }
     val html = remember(Repo.sites.toList()) { mapHtml() }
     val onMessage: (String) -> Unit = remember {
-        { m -> if (m.startsWith("site:")) siteId = m.removePrefix("site:").toIntOrNull() }
-    }
-    val map: @Composable (Modifier) -> Unit = { HtmlView(html, it, onMessage) }
-    val panel: @Composable (Modifier) -> Unit = { modifier ->
-        Repo.sites.firstOrNull { it.id == siteId }?.let { site ->
-            val floors = Repo.floorsOf(site.id)
-            var floor by remember(site.id) { mutableStateOf(floors.firstOrNull()) }
-            LazyColumn(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    Text(site.name, style = MaterialTheme.typography.titleLarge)
-                    Text(site.address, style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        TextButton(onClick = { onFloorPlan(site.id) }, enabled = floors.isNotEmpty()) { Text("Buka denah") }
-                        TextButton(onClick = { siteId = null }) { Text("Tutup") }
+        { m ->
+            when {
+                m.startsWith("site:") -> {
+                    val s = Repo.sites.firstOrNull { it.id == m.removePrefix("site:").toIntOrNull() }
+                    route = RouteState.Loading
+                    place = s?.let { PickedPlace(it.name, it.address, it.lat, it.lng, siteId = it.id) }
+                }
+                m.startsWith("place:") -> {
+                    val f = m.removePrefix("place:").split("|")
+                    val lat = f.getOrNull(0)?.toDoubleOrNull()
+                    val lng = f.getOrNull(1)?.toDoubleOrNull()
+                    if (lat != null && lng != null) {
+                        route = RouteState.Loading
+                        place = PickedPlace(f.getOrElse(2) { "" }, f.getOrElse(3) { "" }, lat, lng, f.getOrElse(4) { "" })
                     }
-                    ChipRow(floors, floor, { it.name }) { floor = it }
                 }
-                items(Repo.venues.filter { it.floorId == floor?.id }) { v ->
-                    Card(Modifier.fillMaxWidth().clickable { onVenue(v.id) }) { Text(v.name, Modifier.padding(12.dp)) }
-                }
-                items(Repo.videotrons.filter { it.floorId == floor?.id }) { vt ->
-                    OutlinedButton(onClick = onVideotron, modifier = Modifier.fillMaxWidth()) { Text("Tonton ${vt.name}") }
+                m.startsWith("route:") -> route = when (val r = m.removePrefix("route:")) {
+                    "loading" -> RouteState.Loading
+                    "nopos" -> RouteState.NoLocation
+                    "none" -> RouteState.Unavailable
+                    else -> {
+                        val km = r.substringBefore('|')
+                        val min = r.substringAfter('|', "").toIntOrNull()
+                        if (min == null) RouteState.Unavailable else RouteState.Ok(km, min)
+                    }
                 }
             }
+        }
+    }
+    val map: @Composable (Modifier) -> Unit = { DrawerSafeHtmlView(html, it, onMessage) }
+    val card: @Composable (Modifier) -> Unit = { modifier ->
+        place?.let { p ->
+            PlaceCard(p, route, onClose = { place = null }, onFloorPlan = onFloorPlan, onVenue = onVenue, onVideotron = onVideotron, modifier = modifier)
         }
     }
     AppScaffold("Interactive Mapping") { pad ->
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
             if (maxWidth > maxHeight) Row {
                 map(Modifier.weight(1f).fillMaxHeight())
-                if (siteId != null) panel(Modifier.width(300.dp).fillMaxHeight())
+                if (place != null) card(Modifier.width(340.dp).fillMaxHeight())
             } else Column {
                 map(Modifier.weight(1f).fillMaxWidth())
-                if (siteId != null) panel(Modifier.weight(1f).fillMaxWidth())
+                if (place != null) card(Modifier.weight(1f).fillMaxWidth())
             }
         }
     }
@@ -186,8 +220,8 @@ private fun kindColors(k: MediaKind): Pair<Color, Color> = when (k) {
  * jadwal tayang di bawahnya (bisa di-scroll). Layar penuh menyembunyikan app bar dan jadwal.
  */
 @Composable
-fun VideotronScreen(onBack: () -> Unit) {
-    var selectedId by remember { mutableIntStateOf(0) }
+fun VideotronScreen(onBack: () -> Unit, initialId: Int = 0) {
+    var selectedId by remember { mutableIntStateOf(initialId) }
     var query by remember { mutableStateOf("") }
     var fullscreen by remember { mutableStateOf(false) }
     val onMessage: (String) -> Unit = remember { { m -> if (m.startsWith("fs:")) fullscreen = m == "fs:1" } }
@@ -195,7 +229,7 @@ fun VideotronScreen(onBack: () -> Unit) {
 
     AppScaffold(
         title = vt?.name ?: "Videotron",
-        onBack = if (vt != null) ({ selectedId = 0; fullscreen = false }) else onBack,
+        onBack = if (vt != null && initialId == 0) ({ selectedId = 0; fullscreen = false }) else onBack,
         actions = { if (vt != null) TextButton(onClick = { selectedId = 0; fullscreen = false }) { Text("Ganti") } },
         showBar = !fullscreen,
     ) { pad ->
@@ -277,7 +311,7 @@ private fun VideotronPlayer(pad: PaddingValues, vt: Videotron, fullscreen: Boole
         // Tinggi pemutar 16:9 dari lebar layar, dibatasi 60% tinggi supaya jadwal tetap terlihat saat landscape.
         val playerHeight = minOf(maxWidth * 9f / 16f, maxHeight * 0.6f)
         Column(Modifier.fillMaxSize()) {
-            HtmlView(
+            DrawerSafeHtmlView(
                 html,
                 if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(playerHeight),
                 onMessage,

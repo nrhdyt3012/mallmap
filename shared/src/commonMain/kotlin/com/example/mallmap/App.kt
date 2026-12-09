@@ -25,6 +25,8 @@ import com.example.mallmap.ui.HomeMapScreen
 import com.example.mallmap.ui.AllEventsScreen
 import com.example.mallmap.ui.VideotronScreen
 import com.example.mallmap.ui.LocalMenu
+import com.example.mallmap.ui.LocalDrawerOpen
+import com.example.mallmap.ui.LocalCloseDrawer
 import androidx.compose.material3.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,6 +51,7 @@ sealed class Screen {
     data class VenueScr(val venueId: Int) : Screen()
     data object AllEvents : Screen()
     data object Videotrons : Screen()
+    data class VideotronOf(val videotronId: Int) : Screen() // buka langsung satu videotron
     data object AdminLogin : Screen()
     data object Admin : Screen()
     data object AdminSites : Screen()
@@ -76,7 +79,7 @@ fun App() {
                 scope.launch { drawer.close() }
             }
             val menu = listOf("Peta" to Screen.Home, "Event" to Screen.AllEvents, "Videotron" to Screen.Videotrons) +
-                if (loggedIn) listOf("Admin" to Screen.Admin) else emptyList()
+                    if (loggedIn) listOf("Admin" to Screen.Admin) else emptyList()
             val openMenu: (() -> Unit)? = if (stack.size == 1 && stack.last() != Screen.AdminLogin) {
                 { scope.launch { drawer.open() } }
             } else null
@@ -84,6 +87,7 @@ fun App() {
             ModalNavigationDrawer(
                 drawerState = drawer,
                 gesturesEnabled = drawer.isOpen,
+                scrimColor = Color.Transparent, // tanpa lapisan gelap: halaman di belakang drawer tetap putih/terang
                 drawerContent = {
                     ModalDrawerSheet {
                         Box(
@@ -106,49 +110,54 @@ fun App() {
                     }
                 },
             ) {
-            // Peta/video adalah elemen native yang bisa menutupi drawer, jadi disembunyikan saat drawer terbuka.
-            if (drawer.currentValue == DrawerValue.Closed && drawer.targetValue == DrawerValue.Closed) CompositionLocalProvider(LocalMenu provides openMenu) {
-            when (val s = stack.last()) {
-                Screen.Home -> HomeMapScreen(
-                    onFloorPlan = { push(Screen.MapScr(it)) },
-                    onVenue = { push(Screen.VenueScr(it)) },
-                    onVideotron = { push(Screen.Videotrons) },
-                )
-                Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
-                Screen.Videotrons -> VideotronScreen(::back)
-                is Screen.MapScr -> MapScreen(
-                    siteId = s.siteId, highlightVenueId = s.venueId, onBack = ::back,
-                    onVenue = { push(Screen.VenueScr(it)) },
-                    onSearch = { push(Screen.SearchScr(s.siteId)) },
-                    onEvents = { push(Screen.EventsScr(s.siteId)) },
-                )
-                is Screen.SearchScr -> SearchScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
-                is Screen.EventsScr -> EventsScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
-                is Screen.VenueScr -> VenueDetailScreen(
-                    s.venueId, onBack = ::back,
-                    onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },
-                )
-                Screen.AdminLogin -> AdminLoginScreen(onBack = ::back) {
-                    loggedIn = true
-                    stack.removeAt(stack.lastIndex)
-                    push(Screen.Admin)
+                // Peta/video adalah elemen native yang bisa menutupi drawer, jadi hanya area itu yang diganti kotak abu-abu saat drawer terbuka.
+                CompositionLocalProvider(
+                    LocalMenu provides openMenu,
+                    LocalDrawerOpen provides (drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed),
+                    LocalCloseDrawer provides { scope.launch { drawer.close() } },
+                ) {
+                    when (val s = stack.last()) {
+                        Screen.Home -> HomeMapScreen(
+                            onFloorPlan = { push(Screen.MapScr(it)) },
+                            onVenue = { push(Screen.VenueScr(it)) },
+                            onVideotron = { push(Screen.VideotronOf(it)) },
+                        )
+                        Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
+                        Screen.Videotrons -> VideotronScreen(::back)
+                        is Screen.VideotronOf -> VideotronScreen(::back, s.videotronId)
+                        is Screen.MapScr -> MapScreen(
+                            siteId = s.siteId, highlightVenueId = s.venueId, onBack = ::back,
+                            onVenue = { push(Screen.VenueScr(it)) },
+                            onSearch = { push(Screen.SearchScr(s.siteId)) },
+                            onEvents = { push(Screen.EventsScr(s.siteId)) },
+                        )
+                        is Screen.SearchScr -> SearchScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
+                        is Screen.EventsScr -> EventsScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
+                        is Screen.VenueScr -> VenueDetailScreen(
+                            s.venueId, onBack = ::back,
+                            onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },
+                        )
+                        Screen.AdminLogin -> AdminLoginScreen(onBack = ::back) {
+                            loggedIn = true
+                            stack.removeAt(stack.lastIndex)
+                            push(Screen.Admin)
+                        }
+                        Screen.Admin -> AdminDashboardScreen(
+                            onBack = ::back,
+                            onSites = { push(Screen.AdminSites) },
+                            onVenues = { push(Screen.AdminVenues) },
+                            onEvents = { push(Screen.AdminEvents) },
+                            onVideotron = { push(Screen.AdminVideotron) },
+                            onLogout = { loggedIn = false; stack.clear(); push(Screen.Home) },
+                        )
+                        Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
+                        is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
+                        Screen.AdminVenues -> AdminVenuesScreen(::back) { vid, sid -> push(Screen.AdminVenueForm(vid, sid)) }
+                        is Screen.AdminVenueForm -> AdminVenueFormScreen(s.venueId, s.siteId, onBack = ::back, onDone = ::back)
+                        Screen.AdminEvents -> AdminEventsScreen(::back)
+                        Screen.AdminVideotron -> AdminVideotronScreen(::back)
+                    }
                 }
-                Screen.Admin -> AdminDashboardScreen(
-                    onBack = ::back,
-                    onSites = { push(Screen.AdminSites) },
-                    onVenues = { push(Screen.AdminVenues) },
-                    onEvents = { push(Screen.AdminEvents) },
-                    onVideotron = { push(Screen.AdminVideotron) },
-                    onLogout = { loggedIn = false; stack.clear(); push(Screen.Home) },
-                )
-                Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
-                is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
-                Screen.AdminVenues -> AdminVenuesScreen(::back) { vid, sid -> push(Screen.AdminVenueForm(vid, sid)) }
-                is Screen.AdminVenueForm -> AdminVenueFormScreen(s.venueId, s.siteId, onBack = ::back, onDone = ::back)
-                Screen.AdminEvents -> AdminEventsScreen(::back)
-                Screen.AdminVideotron -> AdminVideotronScreen(::back)
-            }
-            }
             }
         }
     }
