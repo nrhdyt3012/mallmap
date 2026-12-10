@@ -2,6 +2,7 @@ package com.example.mallmap
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,6 +76,7 @@ fun App() {
 
             val drawer = rememberDrawerState(DrawerValue.Closed)
             val scope = rememberCoroutineScope()
+            LaunchedEffect(Unit) { Repo.load() } // ambil data dari server saat aplikasi mulai
             fun open(screen: Screen) {
                 stack.clear(); stack.add(screen)
                 scope.launch { drawer.close() }
@@ -116,46 +119,60 @@ fun App() {
                     LocalDrawerOpen provides (drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed),
                     LocalCloseDrawer provides { scope.launch { drawer.close() } },
                 ) {
-                    when (val s = stack.last()) {
-                        Screen.Home -> HomeMapScreen(
-                            onFloorPlan = { push(Screen.MapScr(it)) },
-                            onVenue = { push(Screen.VenueScr(it)) },
-                            onVideotron = { push(Screen.VideotronOf(it)) },
-                        )
-                        Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
-                        Screen.Videotrons -> VideotronScreen(::back)
-                        is Screen.VideotronOf -> VideotronScreen(::back, s.videotronId)
-                        is Screen.MapScr -> MapScreen(
-                            siteId = s.siteId, highlightVenueId = s.venueId, onBack = ::back,
-                            onVenue = { push(Screen.VenueScr(it)) },
-                            onSearch = { push(Screen.SearchScr(s.siteId)) },
-                            onEvents = { push(Screen.EventsScr(s.siteId)) },
-                        )
-                        is Screen.SearchScr -> SearchScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
-                        is Screen.EventsScr -> EventsScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
-                        is Screen.VenueScr -> VenueDetailScreen(
-                            s.venueId, onBack = ::back,
-                            onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },
-                        )
-                        Screen.AdminLogin -> AdminLoginScreen(onBack = ::back) {
-                            loggedIn = true
-                            stack.removeAt(stack.lastIndex)
-                            push(Screen.Admin)
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (val s = stack.last()) {
+                                Screen.Home -> HomeMapScreen(
+                                    onFloorPlan = { push(Screen.MapScr(it)) },
+                                    onVenue = { push(Screen.VenueScr(it)) },
+                                    onVideotron = { push(Screen.VideotronOf(it)) },
+                                )
+                                Screen.AllEvents -> AllEventsScreen { push(Screen.VenueScr(it)) }
+                                Screen.Videotrons -> VideotronScreen(::back)
+                                is Screen.VideotronOf -> VideotronScreen(::back, s.videotronId)
+                                is Screen.MapScr -> MapScreen(
+                                    siteId = s.siteId, highlightVenueId = s.venueId, onBack = ::back,
+                                    onVenue = { push(Screen.VenueScr(it)) },
+                                    onSearch = { push(Screen.SearchScr(s.siteId)) },
+                                    onEvents = { push(Screen.EventsScr(s.siteId)) },
+                                )
+                                is Screen.SearchScr -> SearchScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
+                                is Screen.EventsScr -> EventsScreen(s.siteId, ::back) { push(Screen.VenueScr(it)) }
+                                is Screen.VenueScr -> VenueDetailScreen(
+                                    s.venueId, onBack = ::back,
+                                    onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },
+                                )
+                                Screen.AdminLogin -> AdminLoginScreen(onBack = ::back) {
+                                    loggedIn = true
+                                    stack.removeAt(stack.lastIndex)
+                                    push(Screen.Admin)
+                                }
+                                Screen.Admin -> AdminDashboardScreen(
+                                    onBack = ::back,
+                                    onSites = { push(Screen.AdminSites) },
+                                    onVenues = { push(Screen.AdminVenues) },
+                                    onEvents = { push(Screen.AdminEvents) },
+                                    onVideotron = { push(Screen.AdminVideotron) },
+                                    onLogout = { Repo.logout(); loggedIn = false; stack.clear(); push(Screen.Home) },
+                                )
+                                Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
+                                is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
+                                Screen.AdminVenues -> AdminVenuesScreen(::back) { vid, sid -> push(Screen.AdminVenueForm(vid, sid)) }
+                                is Screen.AdminVenueForm -> AdminVenueFormScreen(s.venueId, s.siteId, onBack = ::back, onDone = ::back)
+                                Screen.AdminEvents -> AdminEventsScreen(::back)
+                                Screen.AdminVideotron -> AdminVideotronScreen(::back)
+                            }
                         }
-                        Screen.Admin -> AdminDashboardScreen(
-                            onBack = ::back,
-                            onSites = { push(Screen.AdminSites) },
-                            onVenues = { push(Screen.AdminVenues) },
-                            onEvents = { push(Screen.AdminEvents) },
-                            onVideotron = { push(Screen.AdminVideotron) },
-                            onLogout = { loggedIn = false; stack.clear(); push(Screen.Home) },
-                        )
-                        Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
-                        is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
-                        Screen.AdminVenues -> AdminVenuesScreen(::back) { vid, sid -> push(Screen.AdminVenueForm(vid, sid)) }
-                        is Screen.AdminVenueForm -> AdminVenueFormScreen(s.venueId, s.siteId, onBack = ::back, onDone = ::back)
-                        Screen.AdminEvents -> AdminEventsScreen(::back)
-                        Screen.AdminVideotron -> AdminVideotronScreen(::back)
+                        // Status muat data, supaya gagal koneksi tidak terlihat seperti data kosong.
+                        if (stack.last() != Screen.AdminLogin && (Repo.loading || Repo.error != null)) {
+                            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
+                                if (Repo.loading) Text("Memuat data dari server...")
+                                Repo.error?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error)
+                                    TextButton(onClick = { Repo.load() }) { Text("Coba lagi") }
+                                }
+                            }
+                        }
                     }
                 }
             }
