@@ -1,0 +1,87 @@
+package com.example.mallmap.data
+
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.accept
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
+
+class ApiException(val code: Int, message: String) : Exception(message)
+
+@OptIn(ExperimentalSerializationApi::class)
+val apiJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    namingStrategy = JsonNamingStrategy.SnakeCase
+}
+
+object Api {
+    var baseUrl = "https://partial-aquatic-road-mud.trycloudflare.com/api"
+    var token: String? = null
+
+    val client = HttpClient {
+        install(ContentNegotiation) { json(apiJson) }
+        install(HttpTimeout) {
+            requestTimeoutMillis = 90_000
+            connectTimeoutMillis = 90_000
+            socketTimeoutMillis = 90_000
+        }
+    }
+
+    suspend fun request(
+        method: HttpMethod,
+        path: String,
+        block: HttpRequestBuilder.() -> Unit = {},
+    ): HttpResponse {
+        val res = client.request(baseUrl + path) {
+            this.method = method
+            accept(ContentType.Application.Json)
+            token?.let { bearerAuth(it) }
+            block()
+        }
+        if (!res.status.isSuccess()) {
+            val msg = runCatching { res.body<ApiError>().message }.getOrNull()
+            throw ApiException(res.status.value, msg?.ifBlank { null } ?: "Error ${res.status.value}")
+        }
+        return res
+    }
+
+    suspend inline fun <reified T> get(path: String): T =
+        request(HttpMethod.Get, path).body()
+
+    suspend inline fun <reified B> push(method: HttpMethod, path: String, body: B) {
+        request(method, path) {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+    }
+
+    suspend fun delete(path: String) {
+        request(HttpMethod.Delete, path)
+    }
+
+    suspend fun login(email: String, password: String) {
+        val res = request(HttpMethod.Post, "/login") {
+            contentType(ContentType.Application.Json)
+            setBody(LoginReq(email, password))
+        }
+        token = res.body<LoginResp>().token
+    }
+
+    fun logout() {
+        token = null
+    }
+}

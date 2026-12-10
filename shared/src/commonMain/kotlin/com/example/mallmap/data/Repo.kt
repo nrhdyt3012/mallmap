@@ -1,76 +1,64 @@
 package com.example.mallmap.data
 
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import io.ktor.http.HttpMethod
+import kotlinx.coroutines.*
 
-/**
- * Repository sementara (in-memory) yang isinya sama dengan database/seed.sql.
- * Nanti ganti isi fungsi-fungsi di sini dengan panggilan REST API (Retrofit) ke backend Laravel;
- * layar-layar UI tidak perlu diubah.
- */
 object Repo {
-    const val DEMO_ADMIN_EMAIL = "admin@mallmap.test"
-    const val DEMO_ADMIN_PASSWORD = "admin123"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val sites = mutableStateListOf(
-        Site(1, "Royal Plaza", "mall", "Jl. Jend. A. Yani, Surabaya", -7.3125, 112.7340),
-        Site(2, "Tunjungan Plaza (demo)", "mall", "Jl. Basuki Rahmat, Surabaya", -7.2624, 112.7380),
-    )
-    // Denah = gambar statis. Taruh file gambar di folder denah/ pada repo, lalu pakai link raw GitHub-nya
-    // (atau link dari backend Laravel nanti). Lantai tanpa denah tetap bisa dipakai, hanya tanpa pin.
-    val floors = mutableStateListOf(
-        Floor(1, 1, 1, "Lantai 1", "https://raw.githubusercontent.com/nrhdyt3012/mallmap/main/denah/royal-plaza-lantai-1.png"),
-        Floor(2, 1, 2, "Lantai 2"),
-        Floor(3, 2, 1, "Lantai 1"),
-    )
-    val categories = listOf(
-        Category(1, "Makanan & Minuman"), Category(2, "Retail"),
-        Category(3, "Hiburan"), Category(4, "Buku & Alat Tulis"), Category(5, "Layanan"),
-    )
-    val videotrons = mutableStateListOf(Videotron(1, 1, "Videotron Lantai 1 Timur", "Dekat pintu timur lantai 1", 950f, 230f))
-    val adContents = mutableStateListOf(
-        AdContent(1, "Promo Akhir Tahun", "Gramedia", 120, "https://www.w3schools.com/html/mov_bbb.mp4"),
-        AdContent(2, "Menu Burger Baru", "McDonald's", 120, "https://media.w3.org/2010/05/sintel/trailer.mp4"),
-        AdContent(3, "Diskon Perkakas", "Mr DIY", 120, "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4")
-    )
+    var loading by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var isAdmin by mutableStateOf(false)
 
-    // Data yang bisa diubah admin
-    // Posisi pin (x, y) berupa pecahan 0..1 dari gambar denah. Nilai di bawah hasil perkiraan; admin bisa menggesernya.
-    val venues = mutableStateListOf(
-        Venue(1, 1, 2, "ACE Hardware", "Perkakas dan perlengkapan rumah.", 0.75f, 0.66f),
-        Venue(2, 1, 2, "Sport Station", "Perlengkapan olahraga.", 0.21f, 0.72f),
-        Venue(3, 1, 2, "Eiger Factory", "Perlengkapan outdoor.", 0.57f, 0.67f),
-        Venue(4, 1, 5, "Bank Mandiri", "Layanan perbankan.", 0.55f, 0.54f),
-        Venue(5, 1, 2, "Payless", "Sepatu dan fesyen.", 0.25f, 0.825f),
-        Venue(6, 1, 2, "Proteam", "Toko olahraga.", 0.57f, 0.77f),
-        Venue(7, 1, 5, "Christopher Salon", "Salon dan perawatan rambut.", 0.27f, 0.56f),
-        Venue(8, 1, 3, "Atrium Lantai 1", "Area panggung untuk acara dan pameran.", 0.71f, 0.51f),
-        Venue(9, 2, 3, "XXI Cinema", "Bioskop."),
-        Venue(10, 2, 3, "Timezone", "Arena permainan keluarga."),
-        Venue(11, 2, 1, "Food Court", "Berbagai pilihan makanan."),
-        Venue(12, 3, 1, "Toko Roti Sederhana", "Roti dan kue."),
-        Venue(13, 3, 1, "Cafe Tunjungan", "Kafe santai."),
-    )
-    val events = mutableStateListOf(
-        Event(1, 8, "Konser JKT48", "Penampilan spesial akhir tahun.", dt(2026, 12, 20, 15, 0), dt(2026, 12, 20, 18, 0)),
-        Event(2, 1, "Diskon Akhir Tahun ACE Hardware", "Diskon hingga 30% untuk perkakas pilihan.", dt(2026, 12, 15, 10, 0), dt(2026, 12, 31, 21, 0)),
-        Event(3, 8, "Band Tipe-X Live", "Penampilan band live.", dt(2026, 12, 12, 19, 0), dt(2026, 12, 12, 21, 0)),
-        Event(4, 9, "Nonton Bareng Premiere", "Pemutaran perdana film terbaru.", dt(2026, 12, 18, 19, 0), dt(2026, 12, 18, 22, 0)),
-    )
-    // Jadwal tayang harian per videotron. Satu blok (jam mulai-selesai) berisi playlist yang diputar berulang.
-    // Blok pada satu videotron tidak boleh beririsan; blok boleh melewati tengah malam (mis. 18:00-06:00).
-    val schedules = mutableStateListOf(
-        AdSchedule(1, 1, 1, "06:00", "12:00", 1),
-        AdSchedule(2, 1, 2, "06:00", "12:00", 2),
-        AdSchedule(3, 1, 2, "12:00", "18:00", 1),
-        AdSchedule(4, 1, 3, "12:00", "18:00", 2),
-        AdSchedule(5, 1, 3, "18:00", "06:00", 1),
-        AdSchedule(6, 1, 1, "18:00", "06:00", 2),
-    )
+    val sites = mutableStateListOf<Site>()
+    val floors = mutableStateListOf<Floor>()
+    val categories = mutableStateListOf<Category>()
+    val videotrons = mutableStateListOf<Videotron>()
+    val adContents = mutableStateListOf<AdContent>()
+    val venues = mutableStateListOf<Venue>()
+    val events = mutableStateListOf<Event>()
+    val schedules = mutableStateListOf<AdSchedule>()
 
-    private fun p2(n: Int) = n.toString().padStart(2, '0')
-    private fun dt(y: Int, m: Int, d: Int, h: Int, min: Int) = "$y-${p2(m)}-${p2(d)} ${p2(h)}:${p2(min)}"
+    // ---- Muat data dari server ----
+    private fun <T> SnapshotStateList<T>.setAll(items: List<T>) { clear(); addAll(items) }
 
-    // ---- Query ----
+    private suspend fun fetch() {
+        val d = Api.get<Snapshot>("/data")
+        sites.setAll(d.sites); floors.setAll(d.floors); categories.setAll(d.categories)
+        venues.setAll(d.venues); events.setAll(d.events); videotrons.setAll(d.videotrons)
+        adContents.setAll(d.adContents); schedules.setAll(d.adSchedules)
+    }
+
+    private fun launchApi(block: suspend () -> Unit) {
+        scope.launch {
+            loading = true; error = null
+            try { block() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "Gagal terhubung ke server" }
+            finally { loading = false }
+        }
+    }
+
+    private fun mutate(block: suspend () -> Unit) = launchApi { block(); fetch() }
+
+    /** Panggil sekali saat aplikasi mulai, dan untuk tombol "Coba lagi". */
+    fun load() = launchApi { fetch() }
+
+    // ---- Login admin ----
+    fun login(email: String, password: String, onDone: (Boolean) -> Unit = {}) {
+        scope.launch {
+            loading = true; error = null
+            val ok = try { Api.login(email, password); true }
+            catch (e: Exception) { error = e.message ?: "Login gagal"; false }
+            isAdmin = ok; loading = false
+            onDone(ok)
+        }
+    }
+    fun logout() { Api.logout(); isAdmin = false }
+
+    // ---- Query (disalin dari Repo.kt lama, tanpa perubahan) ----
     fun floorsOf(siteId: Int) = floors.filter { it.siteId == siteId }
     fun floor(id: Int) = floors.first { it.id == id }
     fun siteOfFloor(floorId: Int) = sites.first { it.id == floor(floorId).siteId }
@@ -86,24 +74,6 @@ object Repo {
         return events.filter { it.venueId in ids }.sortedBy { it.startAt }
     }
 
-    // ---- CRUD (id = 0 berarti data baru) ----
-    fun saveVenue(v: Venue) {
-        if (v.id == 0) { venues.add(v.copy(id = (venues.maxOfOrNull { it.id } ?: 0) + 1)); return }
-        val i = venues.indexOfFirst { it.id == v.id }
-        if (i >= 0) venues[i] = v
-    }
-    fun deleteVenue(id: Int) {
-        venues.removeAll { it.id == id }
-        events.removeAll { it.venueId == id }
-    }
-    fun saveEvent(e: Event) {
-        if (e.id == 0) { events.add(e.copy(id = (events.maxOfOrNull { it.id } ?: 0) + 1)); return }
-        val i = events.indexOfFirst { it.id == e.id }
-        if (i >= 0) events[i] = e
-    }
-    fun deleteEvent(id: Int) { events.removeAll { it.id == id } }
-
-    // ---- Jadwal tayang videotron (blok waktu) ----
     /** Blok tayang suatu videotron, urut dari jam mulai paling awal. */
     fun blocksOf(videotronId: Int): List<ScheduleBlock> =
         schedules.filter { it.videotronId == videotronId }
@@ -111,7 +81,7 @@ object Repo {
             .map { (k, v) -> ScheduleBlock(videotronId, k.first, k.second, v.sortedBy { it.playOrder }) }
             .sortedBy { it.start }
 
-    /** True bila rentang jam beririsan dengan blok lain di videotron yang sama (blok yang sedang diubah diabaikan). */
+    /** True bila rentang jam beririsan dengan blok lain di videotron yang sama. */
     fun blockOverlaps(videotronId: Int, start: String, end: String, ignore: ScheduleBlock? = null): Boolean {
         val mine = dayRanges(start, end)
         return blocksOf(videotronId).any { b ->
@@ -120,57 +90,49 @@ object Repo {
         }
     }
 
-    /** Simpan satu blok: menggantikan blok lama (bila ada) dengan playlist baru sesuai urutan [adIds]. */
-    fun saveBlock(videotronId: Int, old: ScheduleBlock?, start: String, end: String, adIds: List<Int>) {
-        if (old != null) schedules.removeAll { s -> s.id in old.schedules.map { it.id } }
-        adIds.forEachIndexed { i, adId ->
-            schedules.add(AdSchedule(next(schedules.map { it.id }), videotronId, adId, start, end, i + 1))
-        }
+    // ---- CRUD: memanggil API ----
+    fun saveVenue(v: Venue) = mutate {
+        if (v.id == 0) Api.push(HttpMethod.Post, "/admin/venues", v)
+        else Api.push(HttpMethod.Put, "/admin/venues/${v.id}", v)
     }
-    fun deleteBlock(block: ScheduleBlock) {
-        val ids = block.schedules.map { it.id }
-        schedules.removeAll { it.id in ids }
+    fun deleteVenue(id: Int) = mutate { Api.delete("/admin/venues/$id") }
+
+    fun saveEvent(e: Event) = mutate {
+        if (e.id == 0) Api.push(HttpMethod.Post, "/admin/events", e)
+        else Api.push(HttpMethod.Put, "/admin/events/${e.id}", e)
+    }
+    fun deleteEvent(id: Int) = mutate { Api.delete("/admin/events/$id") }
+
+    fun saveBlock(videotronId: Int, old: ScheduleBlock?, start: String, end: String, adIds: List<Int>) = mutate {
+        val oldIds = old?.schedules?.map { it.id } ?: emptyList()
+        Api.push(HttpMethod.Post, "/admin/ad-schedules/block", BlockReq(videotronId, start, end, adIds, oldIds))
+    }
+    fun deleteBlock(block: ScheduleBlock) = mutate {
+        Api.push(HttpMethod.Post, "/admin/ad-schedules/block/delete", IdsReq(block.schedules.map { it.id }))
     }
 
-    // ---- Tempat, lantai, konten ----
-    private fun next(ids: List<Int>) = (ids.maxOrNull() ?: 0) + 1
-    fun saveSite(s: Site) {
-        val i = sites.indexOfFirst { it.id == s.id }
-        if (i >= 0) sites[i] = s else sites.add(s.copy(id = next(sites.map { it.id })))
+    fun saveSite(s: Site) = mutate {
+        if (s.id == 0 || sites.none { it.id == s.id }) Api.push(HttpMethod.Post, "/admin/sites", s)
+        else Api.push(HttpMethod.Put, "/admin/sites/${s.id}", s)
     }
-    fun deleteSite(id: Int) {
-        floorsOf(id).forEach { deleteFloor(it.id) }
-        sites.removeAll { it.id == id }
-    }
-    fun addFloor(siteId: Int) {
+    fun deleteSite(id: Int) = mutate { Api.delete("/admin/sites/$id") }
+
+    fun addFloor(siteId: Int) = mutate {
         val level = (floorsOf(siteId).maxOfOrNull { it.level } ?: 0) + 1
-        floors.add(Floor(next(floors.map { it.id }), siteId, level, "Lantai $level"))
+        Api.push(HttpMethod.Post, "/admin/floors", Floor(0, siteId, level, "Lantai $level"))
     }
-    fun saveFloor(f: Floor) {
-        val i = floors.indexOfFirst { it.id == f.id }
-        if (i >= 0) floors[i] = f
+    fun saveFloor(f: Floor) = mutate { Api.push(HttpMethod.Put, "/admin/floors/${f.id}", f) }
+    fun deleteFloor(id: Int) = mutate { Api.delete("/admin/floors/$id") }
+
+    fun addVideotron(floorId: Int) = mutate {
+        val n = (videotrons.maxOfOrNull { it.id } ?: 0) + 1
+        Api.push(HttpMethod.Post, "/admin/videotrons", Videotron(0, floorId, "Videotron $n", floor(floorId).name, 950f, 230f))
     }
-    fun deleteFloor(id: Int) {
-        venues.filter { it.floorId == id }.forEach { deleteVenue(it.id) }
-        val boards = videotrons.filter { it.floorId == id }.map { it.id }
-        schedules.removeAll { it.videotronId in boards }
-        videotrons.removeAll { it.floorId == id }
-        floors.removeAll { it.id == id }
+    fun deleteVideotron(id: Int) = mutate { Api.delete("/admin/videotrons/$id") }
+
+    fun saveAd(a: AdContent) = mutate {
+        if (a.id == 0 || adContents.none { it.id == a.id }) Api.push(HttpMethod.Post, "/admin/ad-contents", a)
+        else Api.push(HttpMethod.Put, "/admin/ad-contents/${a.id}", a)
     }
-    fun addVideotron(floorId: Int) {
-        val id = next(videotrons.map { it.id })
-        videotrons.add(Videotron(id, floorId, "Videotron $id", floor(floorId).name, 950f, 230f))
-    }
-    fun deleteVideotron(id: Int) {
-        schedules.removeAll { it.videotronId == id }
-        videotrons.removeAll { it.id == id }
-    }
-    fun saveAd(a: AdContent) {
-        val i = adContents.indexOfFirst { it.id == a.id }
-        if (i >= 0) adContents[i] = a else adContents.add(a.copy(id = next(adContents.map { it.id })))
-    }
-    fun deleteAd(id: Int) {
-        schedules.removeAll { it.adContentId == id }
-        adContents.removeAll { it.id == id }
-    }
+    fun deleteAd(id: Int) = mutate { Api.delete("/admin/ad-contents/$id") }
 }

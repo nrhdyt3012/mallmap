@@ -6,7 +6,10 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.kotlinSerialization)   // BARU
 }
+
+val ktor = "3.6.0"   // BARU
 
 kotlin {
     listOf(
@@ -54,6 +57,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.compose.uiTooling)
+            implementation("io.ktor:ktor-client-okhttp:$ktor")                  // BARU
         }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
@@ -66,12 +70,19 @@ kotlin {
             implementation(libs.androidx.lifecycle.runtimeCompose)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
+            implementation("io.ktor:ktor-client-core:$ktor")                            // BARU
+            implementation("io.ktor:ktor-client-content-negotiation:$ktor")             // BARU
+            implementation("io.ktor:ktor-serialization-kotlinx-json:$ktor")             // BARU
+        }
+        iosMain.dependencies {                                                          // BARU
+            implementation("io.ktor:ktor-client-darwin:$ktor")
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
         webMain.dependencies {
             implementation("org.jetbrains.kotlinx:kotlinx-browser:0.5.0")
+            implementation("io.ktor:ktor-client-js:$ktor")                              // BARU (JS + wasmJs)
         }
         jsMain.dependencies {
             implementation(libs.wrappers.browser)

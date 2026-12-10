@@ -95,9 +95,12 @@ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
 
     fun submit() {
         submitted = true
+        loginError = null
         if (validateEmail(email) != null || validatePassword(pass) != null) return
-        if (email.trim().equals(Repo.DEMO_ADMIN_EMAIL, ignoreCase = true) && pass == Repo.DEMO_ADMIN_PASSWORD) onSuccess()
-        else loginError = "Email atau kata sandi salah"
+        Repo.login(email.trim(), pass) { ok ->
+            if (ok) onSuccess()
+            else loginError = Repo.error ?: "Email atau kata sandi salah"
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -156,11 +159,14 @@ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
                     loginError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     Button(
                         onClick = { submit() },
+                        enabled = !Repo.loading,
                         modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(12.dp),
-                    ) { Text("Masuk", fontWeight = FontWeight.SemiBold) }
-                    TextButton(onClick = { email = Repo.DEMO_ADMIN_EMAIL; pass = Repo.DEMO_ADMIN_PASSWORD; loginError = null }) {
-                        Text("Isi akun demo (${Repo.DEMO_ADMIN_EMAIL})", style = MaterialTheme.typography.bodySmall)
+                    ) {
+                        Text(
+                            if (Repo.loading) "Menghubungkan ke server..." else "Masuk",
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
