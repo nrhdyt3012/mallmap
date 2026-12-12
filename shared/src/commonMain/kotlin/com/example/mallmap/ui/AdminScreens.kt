@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.mallmap.data.*
 
+
 // ======================= Komponen bersama =======================
 @Composable
 private fun SoftCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -615,78 +616,6 @@ fun AdminVenueFormScreen(venueId: Int, siteId: Int, onBack: () -> Unit, onDone: 
                 form(Modifier.weight(1f).fillMaxWidth())
             }
         }
-    }
-}
-
-// ======================= Event =======================
-@Composable
-fun AdminEventsScreen(onBack: () -> Unit) {
-    var form by remember { mutableStateOf<Event?>(null) }
-    AppScaffold(
-        "Kelola Event", onBack,
-        fab = {
-            FloatingActionButton(onClick = {
-                Repo.venues.firstOrNull()?.let { v ->
-                    form = Event(0, v.id, "", "", NOW_DEFAULT, addHours(NOW_DEFAULT, 2))
-                }
-            }) { GlyphIcon(Glyph.Plus, Color.White) }
-        },
-    ) { pad ->
-        LazyColumn(
-            Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas),
-            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(Repo.events.sortedBy { it.startAt }) { e ->
-                SoftCard(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(e.title, fontWeight = FontWeight.Bold)
-                            Text("${Repo.venue(e.venueId)?.name ?: "-"} - ${e.startAt}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
-                        }
-                        TextButton(onClick = { form = e }) { Text("Ubah") }
-                        TextButton(onClick = { Repo.deleteEvent(e.id) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
-                    }
-                }
-            }
-            item { Spacer(Modifier.height(72.dp)) }
-        }
-    }
-    form?.let { initial ->
-        EventFormDialog(initial, onDismiss = { form = null }) { saved -> Repo.saveEvent(saved); form = null }
-    }
-}
-
-@Composable
-private fun EventFormDialog(initial: Event, onDismiss: () -> Unit, onSave: (Event) -> Unit) {
-    var title by remember { mutableStateOf(initial.title) }
-    var desc by remember { mutableStateOf(initial.description) }
-    var venueId by remember { mutableIntStateOf(initial.venueId) }
-    var start by remember { mutableStateOf(initial.startAt) }
-    var end by remember { mutableStateOf(initial.endAt) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    FormDialog(
-        title = if (initial.id == 0) "Tambah Event" else "Ubah Event",
-        error = error,
-        onDismiss = onDismiss,
-        onSave = {
-            // Event memakai tanggal + jam (yyyy-MM-dd HH:mm), bukan jam saja seperti jadwal videotron.
-            val s = parseDateTime(start)
-            val e = parseDateTime(end)
-            when {
-                title.isBlank() -> error = "Judul wajib diisi"
-                s == null || e == null -> error = "Format waktu: yyyy-MM-dd HH:mm (contoh 2026-12-20 15:00)"
-                e <= s -> error = "Waktu selesai harus setelah waktu mulai"
-                else -> onSave(initial.copy(venueId = venueId, title = title.trim(), description = desc.trim(), startAt = s, endAt = e))
-            }
-        },
-    ) {
-        OutlinedTextField(title, { title = it }, label = { Text("Judul event") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi") }, modifier = Modifier.fillMaxWidth())
-        Text("Venue", style = MaterialTheme.typography.labelMedium)
-        ChipRow(Repo.venues.toList(), Repo.venue(venueId), { it.name }) { venueId = it.id }
-        OutlinedTextField(start, { start = it }, label = { Text("Mulai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(end, { end = it }, label = { Text("Selesai (yyyy-MM-dd HH:mm)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
 }
 

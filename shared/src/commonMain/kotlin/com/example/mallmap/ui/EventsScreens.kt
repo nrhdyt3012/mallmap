@@ -28,12 +28,16 @@ import com.example.mallmap.data.Event
 import com.example.mallmap.data.MONTH_NAMES
 import com.example.mallmap.data.MONTH_SHORT
 import com.example.mallmap.data.Repo
+import com.example.mallmap.data.allVenueIds
 import com.example.mallmap.data.daysInMonth
 import com.example.mallmap.data.endDate
 import com.example.mallmap.data.occursOn
 import com.example.mallmap.data.startDate
-import com.example.mallmap.data.timeLabel
+import com.example.mallmap.data.timeLabelOrAllDay
 import com.example.mallmap.data.today
+import com.example.mallmap.data.allSiteIds
+import com.example.mallmap.data.allVenueIds
+import com.example.mallmap.data.timeLabelOrAllDay
 
 private class EventPalette(val accent: Color, val soft: Color)
 
@@ -68,8 +72,7 @@ private fun EventsContent(pad: PaddingValues, initialSiteId: Int, onVenue: (Int)
     var siteId by remember { mutableIntStateOf(initialSiteId) }
     var showCalendar by remember { mutableStateOf(false) }
 
-    fun siteOf(e: Event): Int? = Repo.venue(e.venueId)?.let { Repo.siteOfFloor(it.floorId).id }
-    val inScope = Repo.events.filter { siteId == 0 || siteOf(it) == siteId }
+    val inScope = Repo.events.filter { siteId == 0 || siteId in it.allSiteIds }
     val dayEvents = inScope.filter { it.occursOn(date) }.sortedBy { it.startAt }
     val next = inScope.mapNotNull { e -> e.startDate()?.takeIf { it > date }?.let { e to it } }.minByOrNull { it.second }
     val filters = listOf(SiteFilter(0, "Semua tempat")) + Repo.sites.map { SiteFilter(it.id, it.name) }
@@ -160,9 +163,15 @@ private fun EventCard(e: Event, date: CalDate, palette: EventPalette, onVenue: (
     val start = e.startDate()
     val end = e.endDate()
     val multiDay = start != null && end != null && start != end
-    val pill = if (multiDay) "${start?.shortLabel()} \u2013 ${end?.shortLabel()}" else "${timeLabel(e.startAt)} \u2013 ${timeLabel(e.endAt)}"
-    val place = listOfNotNull(venue?.name, venue?.let { Repo.floor(it.floorId).name }, site?.name).joinToString(" \u00B7 ")
-
+    val pill = if (multiDay) "${start?.shortLabel()} \u2013 ${end?.shortLabel()}" else e.timeLabelOrAllDay()
+    val extraVenues = e.allVenueIds.size - 1
+    val place = if (venue == null) {
+        // event tingkat tempat (tanpa venue/tenant tertentu)
+        Repo.sites.filter { it.id in e.allSiteIds }.joinToString(", ") { it.name }
+    } else {
+        listOfNotNull(venue.name, Repo.floor(venue.floorId).name, site?.name).joinToString(" \u00B7 ") +
+                if (extraVenues > 0) " \u00B7 +$extraVenues venue lain" else ""
+    }
     Card(
         Modifier.fillMaxWidth(), // kartu event hanya informasi, tidak mengarah ke halaman lokasi
         shape = RoundedCornerShape(18.dp),

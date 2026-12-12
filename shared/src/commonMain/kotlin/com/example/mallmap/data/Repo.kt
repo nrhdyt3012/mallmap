@@ -68,10 +68,9 @@ object Repo {
         val ids = floorsOf(siteId).map { it.id }
         return venues.filter { it.floorId in ids }
     }
-    fun eventsOfVenue(venueId: Int) = events.filter { it.venueId == venueId }.sortedBy { it.startAt }
+    fun eventsOfVenue(venueId: Int) = events.filter { venueId in it.allVenueIds }.sortedBy { it.startAt }
     fun eventsOfSite(siteId: Int): List<Event> {
-        val ids = venuesOfSite(siteId).map { it.id }
-        return events.filter { it.venueId in ids }.sortedBy { it.startAt }
+        return events.filter { e -> siteId in e.allSiteIds }.sortedBy { it.startAt }
     }
 
     /** Blok tayang suatu videotron, urut dari jam mulai paling awal. */

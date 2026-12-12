@@ -18,6 +18,10 @@ String, val address: String, val lat: Double, val lng: Double)
     val id: Int, val venueId: Int, val title: String, val description:
     String,
     val startAt: String, val endAt: String,
+    /** Semua venue tempat event berlangsung. Kosong = hanya [venueId] (data lama). */
+    val venueIds: List<Int> = emptyList(),
+    /** Tempat/situs (mal, kampus, bandara, ...). Event boleh tanpa venue, cukup menempel ke tempat. */
+    val siteIds: List<Int> = emptyList(),
 )
 @Serializable data class Videotron(val id: Int, val floorId: Int, val name:
 String, val locationDesc: String, val x: Float, val y: Float)

@@ -7,6 +7,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.accept
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.header
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -29,7 +30,7 @@ val apiJson = Json {
 }
 
 object Api {
-    var baseUrl = "https://partial-aquatic-road-mud.trycloudflare.com/api"
+    var baseUrl = "https://enjoyer-revivable-sighing.ngrok-free.dev/api"
     var token: String? = null
 
     val client = HttpClient {
@@ -49,6 +50,7 @@ object Api {
         val res = client.request(baseUrl + path) {
             this.method = method
             accept(ContentType.Application.Json)
+            header("ngrok-skip-browser-warning", "true")   // BARU
             token?.let { bearerAuth(it) }
             block()
         }
