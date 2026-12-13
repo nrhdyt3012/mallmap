@@ -31,7 +31,26 @@ import com.example.mallmap.data.youtubeId
 
 internal fun js(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("<", "\\x3c").replace("\n", " ") + "\""
 
+/** Keadaan peta yang tetap diingat saat pindah menu (WebView/iframe-nya dibuat ulang). */
+private object MapState {
+    val place = mutableStateOf<PickedPlace?>(null)
+    val route = mutableStateOf<RouteState>(RouteState.Loading)
+    var view: String? = null     // "lat,lng,zoom" tampilan terakhir
+    var position: String? = null // "lat,lng,akurasi" lokasi pengguna terakhir
+}
+
+/** "a|b|c" dari JavaScript menjadi "a,b,c", atau null bila bukan angka semua. */
+private fun numbers(text: String): String? {
+    val parts = text.split('|').mapNotNull { it.toDoubleOrNull() }
+    return if (parts.size == 3) parts.joinToString(",") else null
+}
+
 private fun mapHtml(): String {
+    val selected = MapState.place.value
+    val selectedJs = selected?.let { "[${it.lat},${it.lng}]" } ?: "null"
+    val selectedPin = selected != null && selected.siteId == null // tempat terdaftar sudah punya pin sendiri
+    val viewJs = MapState.view?.let { "[$it]" } ?: "null"
+    val positionJs = MapState.position?.let { "[$it]" } ?: "null"
     val sites = Repo.sites.joinToString(",") { "[${it.id},${it.lat},${it.lng},${js(it.name)},${js(it.address)}]" }
     return """<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -41,7 +60,8 @@ private fun mapHtml(): String {
 <script>
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
 var SITES=[$sites];
-var map=L.map('m').setView([-7.285,112.737],13),me,ring,pos;
+var VIEW=$viewJs,POS=$positionJs,SEL=$selectedJs,SELPIN=$selectedPin;
+var map=L.map('m').setView(VIEW?[VIEW[0],VIEW[1]]:[-7.285,112.737],VIEW?VIEW[2]:13),me,ring,pos;
 ${tileLayerJs()}
 SITES.forEach(function(p){L.marker([p[1],p[2]]).addTo(map).bindTooltip(p[3],{permanent:true}).on('click',function(){pickSite(p)})});
 var pin,line,seq=0,N='https://nominatim.openstreetmap.org/',P='https://photon.komoot.io/api/',cur=[],sn=0,tm;
@@ -78,10 +98,21 @@ var sub=[p.name&&p.street?p.street+(p.housenumber?' '+p.housenumber:''):'',p.dis
 return{name:name,sub:sub,km:hav(o[0],o[1],c[1],c[0]),t:tier(name,lv),pick:function(){go(c[1],c[0],name,[name,sub].filter(Boolean).join(', '),'')}}}).filter(Boolean);
 render(sortS(loc.concat(ex)).slice(0,8))}).catch(function(){})}
 qi.addEventListener('input',function(){clearTimeout(tm);var v=qi.value.trim();if(v.length<2){cur=[];sg.style.display='none';return}tm=setTimeout(function(){suggest(v)},250)});
-if(navigator.geolocation)navigator.geolocation.watchPosition(function(g){pos=[g.coords.latitude,g.coords.longitude];say('');
-if(!me){ring=L.circle(pos,{radius:g.coords.accuracy,weight:1}).addTo(map);me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
-me.setLatLng(pos);ring.setLatLng(pos).setRadius(g.coords.accuracy)},function(){say('Lokasi tidak tersedia. Izinkan akses lokasi.')},{enableHighAccuracy:true});
-function locate(){if(pos)map.setView(pos,17);else say('Menunggu sinyal lokasi...')}
+var want=SEL,wid=null;
+function showMe(acc){if(!me){ring=L.circle(pos,{radius:acc,weight:1}).addTo(map);me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
+me.setLatLng(pos);ring.setLatLng(pos).setRadius(acc)}
+function drawWanted(){if(want){route(want[0],want[1]);want=null}}
+function watch(){if(!navigator.geolocation){say('Perangkat tidak mendukung lokasi');return}
+if(wid!==null)navigator.geolocation.clearWatch(wid);
+wid=navigator.geolocation.watchPosition(function(g){pos=[g.coords.latitude,g.coords.longitude];say('');showMe(g.coords.accuracy);
+send('pos:'+pos[0]+'|'+pos[1]+'|'+g.coords.accuracy);drawWanted()},
+function(e){say(e.code==1?'Izin lokasi ditolak. Ketuk Lokasi saya untuk meminta lagi.':'Lokasi tidak tersedia. Pastikan GPS menyala.')},{enableHighAccuracy:true})}
+map.on('moveend',function(){var c=map.getCenter();send('view:'+c.lat+'|'+c.lng+'|'+map.getZoom())});
+/* pulihkan pin, lokasi, dan rute yang terakhir dilihat */
+if(SEL&&SELPIN)pin=L.marker(SEL).addTo(map);
+if(POS){pos=[POS[0],POS[1]];showMe(POS[2]);drawWanted()}
+watch();
+function locate(){if(pos)map.setView(pos,17);else{say('Menunggu sinyal lokasi...');watch()}}
 </script>"""
 }
 
@@ -91,12 +122,14 @@ function locate(){if(pos)map.setView(pos,17);else say('Menunggu sinyal lokasi...
  */
 @Composable
 fun HomeMapScreen(onFloorPlan: (Int) -> Unit, onVenue: (Int) -> Unit, onVideotron: (Int) -> Unit) {
-    var place by remember { mutableStateOf<PickedPlace?>(null) }
-    var route by remember { mutableStateOf<RouteState>(RouteState.Loading) }
+    var place by MapState.place
+    var route by MapState.route
     val html = remember(Repo.sites.toList()) { mapHtml() }
     val onMessage: (String) -> Unit = remember {
         { m ->
             when {
+                m.startsWith("view:") -> MapState.view = numbers(m.removePrefix("view:")) ?: MapState.view
+                m.startsWith("pos:") -> MapState.position = numbers(m.removePrefix("pos:")) ?: MapState.position
                 m.startsWith("site:") -> {
                     val s = Repo.sites.firstOrNull { it.id == m.removePrefix("site:").toIntOrNull() }
                     route = RouteState.Loading

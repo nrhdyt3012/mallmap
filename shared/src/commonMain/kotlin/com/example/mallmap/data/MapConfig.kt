@@ -5,7 +5,6 @@ package com.example.mallmap.data
  * Gratis untuk pemakaian non-komersial. Dibiarkan kosong = tetap memakai OpenStreetMap standar.
  */
 const val CARTO_API_KEY = ""
-
 /** Baris JavaScript Leaflet yang menambahkan lapisan peta ke `map`. */
 fun tileLayerJs(): String =
     if (CARTO_API_KEY.isBlank()) {

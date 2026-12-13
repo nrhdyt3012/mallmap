@@ -1,5 +1,9 @@
 package com.example.mallmap
 
+import kotlin.math.roundToInt
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import com.example.mallmap.ui.LocalDrawerShift
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -79,6 +83,13 @@ fun App() {
 
             val drawer = rememberDrawerState(DrawerValue.Closed)
             val scope = rememberCoroutineScope()
+            var drawerWidth by remember { mutableIntStateOf(0) }
+            val drawerShift: () -> Int = remember {
+                {
+                    val offset = drawer.currentOffset // -lebar saat tertutup, 0 saat terbuka penuh
+                    if (offset.isNaN()) 0 else (drawerWidth + offset).roundToInt().coerceIn(0, drawerWidth)
+                }
+            }
             LaunchedEffect(Unit) { Repo.load() } // ambil data dari server saat aplikasi mulai
             fun open(screen: Screen) {
                 stack.clear(); stack.add(screen)
@@ -95,7 +106,7 @@ fun App() {
                 gesturesEnabled = drawer.isOpen,
                 scrimColor = Color.Transparent, // tanpa lapisan gelap: halaman di belakang drawer tetap putih/terang
                 drawerContent = {
-                    ModalDrawerSheet {
+                    ModalDrawerSheet(Modifier.onSizeChanged { drawerWidth = it.width }) {
                         Box(
                             Modifier.fillMaxWidth()
                                 .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark)))
@@ -121,6 +132,7 @@ fun App() {
                 CompositionLocalProvider(
                     LocalMenu provides openMenu,
                     LocalDrawerOpen provides (drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed),
+                    LocalDrawerShift provides drawerShift,
                     LocalCloseDrawer provides { scope.launch { drawer.close() } },
                 ) {
                     Column(Modifier.fillMaxSize()) {
