@@ -56,7 +56,12 @@ object Api {
         }
         if (!res.status.isSuccess()) {
             val msg = runCatching { res.body<ApiError>().message }.getOrNull()
-            throw ApiException(res.status.value, msg?.ifBlank { null } ?: "Error ${res.status.value}")
+            val text = msg?.ifBlank { null } ?: "Error ${res.status.value}"
+            throw ApiException(
+                res.status.value,
+                // 5xx = kesalahan di backend; detailnya hanya ada di log Laravel
+                if (res.status.value >= 500) "Server error ${res.status.value}: cek storage/logs/laravel.log. $text".take(300) else text,
+            )
         }
         return res
     }
@@ -70,6 +75,13 @@ object Api {
             setBody(body)
         }
     }
+
+    /** POST yang mengembalikan data yang baru dibuat. */
+    suspend inline fun <reified B, reified R> create(path: String, body: B): R =
+        request(HttpMethod.Post, path) {
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }.body()
 
     suspend fun delete(path: String) {
         request(HttpMethod.Delete, path)

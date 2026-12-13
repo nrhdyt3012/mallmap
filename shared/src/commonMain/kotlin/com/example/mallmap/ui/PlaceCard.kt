@@ -23,6 +23,7 @@ import com.example.mallmap.data.Repo
 import com.example.mallmap.data.Site
 import com.example.mallmap.data.Videotron
 import com.example.mallmap.data.endDate
+import com.example.mallmap.data.floorCode
 import com.example.mallmap.data.timeLabel
 import com.example.mallmap.data.today
 import com.example.mallmap.data.timeLabelOrAllDay
@@ -95,7 +96,7 @@ private fun MainCard(
     val uri = LocalUriHandler.current
     var expanded by remember(place) { mutableStateOf(true) }
     val events = remember(site?.id, Repo.events.toList()) { if (site == null) emptyList() else currentEvents(site.id) }
-    val videotrons = if (site == null) emptyList() else Repo.videotrons.filter { v -> floors.any { it.id == v.floorId } }
+    val videotrons = if (site == null) emptyList() else Repo.videotronsOf(site.id)
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -161,7 +162,7 @@ private fun MainCard(
                         Box(
                             Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(MapsColors.BlueLight),
                             contentAlignment = Alignment.Center,
-                        ) { Text("${f.level}", color = MapsColors.BlueDark, fontWeight = FontWeight.Bold) }
+                        ) { Text(floorCode(f), color = MapsColors.BlueDark, fontWeight = FontWeight.Bold) }
                         Column(Modifier.weight(1f)) {
                             Text(f.name, fontWeight = FontWeight.Medium)
                             Text("$count venue", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)

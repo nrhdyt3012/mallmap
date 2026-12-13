@@ -59,9 +59,12 @@ object Repo {
     fun logout() { Api.logout(); isAdmin = false }
 
     // ---- Query (disalin dari Repo.kt lama, tanpa perubahan) ----
-    fun floorsOf(siteId: Int) = floors.filter { it.siteId == siteId }
+    fun floorsOf(siteId: Int) = floors.filter { it.siteId == siteId }.sortedBy { floorOrder(it) }
     fun floor(id: Int) = floors.first { it.id == id }
     fun siteOfFloor(floorId: Int) = sites.first { it.id == floor(floorId).siteId }
+    fun videotronsOf(siteId: Int) = videotrons.filter { it.siteId == siteId }
+    fun floorOfVideotron(v: Videotron): Floor? = floors.firstOrNull { it.id == v.floorId }
+    fun siteOfVideotron(v: Videotron): Site? = sites.firstOrNull { it.id == v.siteId }
     fun venue(id: Int) = venues.firstOrNull { it.id == id }
     fun category(id: Int) = categories.firstOrNull { it.id == id }
     fun venuesOfSite(siteId: Int): List<Venue> {
@@ -76,16 +79,16 @@ object Repo {
     /** Blok tayang suatu videotron, urut dari jam mulai paling awal. */
     fun blocksOf(videotronId: Int): List<ScheduleBlock> =
         schedules.filter { it.videotronId == videotronId }
-            .groupBy { it.startAt to it.endAt }
-            .map { (k, v) -> ScheduleBlock(videotronId, k.first, k.second, v.sortedBy { it.playOrder }) }
+            .groupBy { Triple(it.startAt, it.endAt, it.days) }
+            .map { (k, v) -> ScheduleBlock(videotronId, k.first, k.second, v.sortedBy { it.playOrder }, k.third) }
             .sortedBy { it.start }
 
-    /** True bila rentang jam beririsan dengan blok lain di videotron yang sama. */
-    fun blockOverlaps(videotronId: Int, start: String, end: String, ignore: ScheduleBlock? = null): Boolean {
-        val mine = dayRanges(start, end)
+    /** True bila jam dan harinya beririsan dengan blok lain di videotron yang sama. */
+    fun blockOverlaps(videotronId: Int, start: String, end: String, days: String, ignore: ScheduleBlock? = null): Boolean {
+        val mine = weeklyRanges(start, end, days)
         return blocksOf(videotronId).any { b ->
-            val same = ignore != null && b.start == ignore.start && b.end == ignore.end
-            !same && rangesOverlap(mine, dayRanges(b.start, b.end))
+            val same = ignore != null && b.start == ignore.start && b.end == ignore.end && b.days == ignore.days
+            !same && rangesOverlap(mine, weeklyRanges(b.start, b.end, b.days))
         }
     }
 
@@ -102,9 +105,12 @@ object Repo {
     }
     fun deleteEvent(id: Int) = mutate { Api.delete("/admin/events/$id") }
 
-    fun saveBlock(videotronId: Int, old: ScheduleBlock?, start: String, end: String, adIds: List<Int>) = mutate {
+    fun saveBlock(videotronId: Int, old: ScheduleBlock?, start: String, end: String, days: String, items: List<BlockItem>) = mutate {
         val oldIds = old?.schedules?.map { it.id } ?: emptyList()
-        Api.push(HttpMethod.Post, "/admin/ad-schedules/block", BlockReq(videotronId, start, end, adIds, oldIds))
+        Api.push(HttpMethod.Post, "/admin/ad-schedules/block", BlockReq(videotronId, start, end, days, items, oldIds))
+    }
+    fun copySchedule(from: Int, to: Int) = mutate {
+        Api.push(HttpMethod.Post, "/admin/ad-schedules/copy", CopyReq(from, to))
     }
     fun deleteBlock(block: ScheduleBlock) = mutate {
         Api.push(HttpMethod.Post, "/admin/ad-schedules/block/delete", IdsReq(block.schedules.map { it.id }))
@@ -116,16 +122,23 @@ object Repo {
     }
     fun deleteSite(id: Int) = mutate { Api.delete("/admin/sites/$id") }
 
-    fun addFloor(siteId: Int) = mutate {
-        val level = (floorsOf(siteId).maxOfOrNull { it.level } ?: 0) + 1
-        Api.push(HttpMethod.Post, "/admin/floors", Floor(0, siteId, level, "Lantai $level"))
+    /** [onCreated] dipanggil dengan id lantai baru setelah data dari server termuat. */
+    fun addFloor(siteId: Int, name: String, planUrl: String, onCreated: (Int) -> Unit = {}) = launchApi {
+        val level = floorLevelOf(name) ?: ((floorsOf(siteId).maxOfOrNull { floorOrder(it) } ?: 0) + 1)
+        val created = Api.create<Floor, Floor>("/admin/floors", Floor(0, siteId, level, name, planUrl))
+        fetch()
+        onCreated(created.id)
     }
-    fun saveFloor(f: Floor) = mutate { Api.push(HttpMethod.Put, "/admin/floors/${f.id}", f) }
+    fun saveFloor(f: Floor) = mutate {
+        Api.push(HttpMethod.Put, "/admin/floors/${f.id}", f.copy(level = floorOrder(f)))
+    }
     fun deleteFloor(id: Int) = mutate { Api.delete("/admin/floors/$id") }
 
-    fun addVideotron(floorId: Int) = mutate {
-        val n = (videotrons.maxOfOrNull { it.id } ?: 0) + 1
-        Api.push(HttpMethod.Post, "/admin/videotrons", Videotron(0, floorId, "Videotron $n", floor(floorId).name, 950f, 230f))
+    fun saveVideotron(v: Videotron, onSaved: (Int) -> Unit = {}) = launchApi {
+        val id = if (v.id == 0) Api.create<Videotron, Videotron>("/admin/videotrons", v).id
+        else v.id.also { Api.push(HttpMethod.Put, "/admin/videotrons/$it", v) }
+        fetch()
+        onSaved(id)
     }
     fun deleteVideotron(id: Int) = mutate { Api.delete("/admin/videotrons/$id") }
 

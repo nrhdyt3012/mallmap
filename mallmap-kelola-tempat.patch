@@ -1,0 +1,702 @@
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/Api.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/Api.kt
+index 7ae9146..c8d10a7 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/data/Api.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/Api.kt
+@@ -71,6 +71,13 @@ object Api {
+         }
+     }
+ 
++    /** POST yang mengembalikan data yang baru dibuat. */
++    suspend inline fun <reified B, reified R> create(path: String, body: B): R =
++        request(HttpMethod.Post, path) {
++            contentType(ContentType.Application.Json)
++            setBody(body)
++        }.body()
++
+     suspend fun delete(path: String) {
+         request(HttpMethod.Delete, path)
+     }
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/FloorOrder.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/FloorOrder.kt
+new file mode 100644
+index 0000000..9b22ab1
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/FloorOrder.kt
+@@ -0,0 +1,37 @@
++package com.example.mallmap.data
++
++/*
++ * Urutan lantai ditentukan dari namanya: B2, B1, LG, G, UG, 1, 2, ...
++ * Angka urutan disimpan di Floor.level: B2 = -4, B1 = -3, LG = -2, G = -1, UG = 0, lantai n = n
++ * (jadi data lama "Lantai 1", "Lantai 2" tetap cocok).
++ */
++
++/** Angka urutan dari nama lantai, atau null bila namanya tidak dikenali (mis. "Rooftop"). */
++fun floorLevelOf(name: String): Int? {
++    val key = name.lowercase().filter { it.isLetterOrDigit() }
++        .removePrefix("lantai").removePrefix("floor").removePrefix("lt")
++    return when (key) {
++        "lg", "lowerground" -> -2
++        "g", "gf", "ground", "groundfloor", "dasar" -> -1
++        "ug", "upperground" -> 0
++        "b", "basement" -> -3
++        else -> {
++            val basement = Regex("(?:b|basement)(\\d{1,2})").matchEntire(key)?.groupValues?.get(1)?.toInt()
++            if (basement != null) -(basement + 2) else Regex("l?(\\d{1,3})").matchEntire(key)?.groupValues?.get(1)?.toInt()
++        }
++    }
++}
++
++fun floorOrder(f: Floor): Int = floorLevelOf(f.name) ?: f.level
++
++/** Label pendek untuk lencana lantai: B1, LG, G, UG, 1, ... */
++fun floorCode(f: Floor): String {
++    val n = floorLevelOf(f.name) ?: return f.name.take(2).uppercase()
++    return when {
++        n <= -3 -> "B${-n - 2}"
++        n == -2 -> "LG"
++        n == -1 -> "G"
++        n == 0 -> "UG"
++        else -> "$n"
++    }
++}
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/Models.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/Models.kt
+index 4afb065..173fc41 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/data/Models.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/Models.kt
+@@ -23,8 +23,13 @@ String, val address: String, val lat: Double, val lng: Double)
+     /** Tempat/situs (mal, kampus, bandara, ...). Event boleh tanpa venue, cukup menempel ke tempat. */
+     val siteIds: List<Int> = emptyList(),
+ )
+-@Serializable data class Videotron(val id: Int, val floorId: Int, val name:
+-String, val locationDesc: String, val x: Float, val y: Float)
++@Serializable data class Videotron(
++    val id: Int,
++    /** null = di luar lantai (parkiran, fasad, dll.); tempatnya tetap [siteId]. */
++    val floorId: Int? = null,
++    val name: String, val locationDesc: String, val x: Float, val y: Float,
++    val siteId: Int = 0,
++)
+ @Serializable data class AdContent(val id: Int, val title: String, val
+ advertiser: String, val durationSec: Int, val videoUrl: String = "", val
+                                    isImage: Boolean = false)
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt b/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt
+index d8bcc6e..140aed7 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/data/Repo.kt
+@@ -59,9 +59,12 @@ object Repo {
+     fun logout() { Api.logout(); isAdmin = false }
+ 
+     // ---- Query (disalin dari Repo.kt lama, tanpa perubahan) ----
+-    fun floorsOf(siteId: Int) = floors.filter { it.siteId == siteId }
++    fun floorsOf(siteId: Int) = floors.filter { it.siteId == siteId }.sortedBy { floorOrder(it) }
+     fun floor(id: Int) = floors.first { it.id == id }
+     fun siteOfFloor(floorId: Int) = sites.first { it.id == floor(floorId).siteId }
++    fun videotronsOf(siteId: Int) = videotrons.filter { it.siteId == siteId }
++    fun floorOfVideotron(v: Videotron): Floor? = floors.firstOrNull { it.id == v.floorId }
++    fun siteOfVideotron(v: Videotron): Site? = sites.firstOrNull { it.id == v.siteId }
+     fun venue(id: Int) = venues.firstOrNull { it.id == id }
+     fun category(id: Int) = categories.firstOrNull { it.id == id }
+     fun venuesOfSite(siteId: Int): List<Venue> {
+@@ -116,16 +119,21 @@ object Repo {
+     }
+     fun deleteSite(id: Int) = mutate { Api.delete("/admin/sites/$id") }
+ 
+-    fun addFloor(siteId: Int) = mutate {
+-        val level = (floorsOf(siteId).maxOfOrNull { it.level } ?: 0) + 1
+-        Api.push(HttpMethod.Post, "/admin/floors", Floor(0, siteId, level, "Lantai $level"))
++    /** [onCreated] dipanggil dengan id lantai baru setelah data dari server termuat. */
++    fun addFloor(siteId: Int, name: String, planUrl: String, onCreated: (Int) -> Unit = {}) = launchApi {
++        val level = floorLevelOf(name) ?: ((floorsOf(siteId).maxOfOrNull { floorOrder(it) } ?: 0) + 1)
++        val created = Api.create<Floor, Floor>("/admin/floors", Floor(0, siteId, level, name, planUrl))
++        fetch()
++        onCreated(created.id)
++    }
++    fun saveFloor(f: Floor) = mutate {
++        Api.push(HttpMethod.Put, "/admin/floors/${f.id}", f.copy(level = floorOrder(f)))
+     }
+-    fun saveFloor(f: Floor) = mutate { Api.push(HttpMethod.Put, "/admin/floors/${f.id}", f) }
+     fun deleteFloor(id: Int) = mutate { Api.delete("/admin/floors/$id") }
+ 
+-    fun addVideotron(floorId: Int) = mutate {
+-        val n = (videotrons.maxOfOrNull { it.id } ?: 0) + 1
+-        Api.push(HttpMethod.Post, "/admin/videotrons", Videotron(0, floorId, "Videotron $n", floor(floorId).name, 950f, 230f))
++    fun saveVideotron(v: Videotron) = mutate {
++        if (v.id == 0) Api.push(HttpMethod.Post, "/admin/videotrons", v)
++        else Api.push(HttpMethod.Put, "/admin/videotrons/${v.id}", v)
+     }
+     fun deleteVideotron(id: Int) = mutate { Api.delete("/admin/videotrons/$id") }
+ 
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt
+index 557c851..ea72757 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminScreens.kt
+@@ -56,7 +56,6 @@ private val SITE_TYPES = listOf(
+     "mall" to "Mal", "hospital" to "Rumah sakit", "campus" to "Kampus",
+     "airport" to "Bandara", "station" to "Stasiun", "other" to "Lainnya",
+ )
+-private fun siteTypeLabel(type: String) = SITE_TYPES.firstOrNull { it.first == type }?.second ?: type
+ 
+ // ======================= Login =======================
+ /** Latar bergaya peta: taman, sungai, dan jalan. */
+@@ -251,120 +250,6 @@ private fun AdminMenuCard(glyph: Glyph, tint: Color, container: Color, title: St
+     }
+ }
+ 
+-// ======================= Tempat / Situs =======================
+-@Composable
+-fun AdminSitesScreen(onBack: () -> Unit, onEditSite: (Int) -> Unit) {
+-    var toDelete by remember { mutableStateOf<Site?>(null) }
+-    AppScaffold(
+-        "Kelola Tempat / Situs", onBack,
+-        fab = { FloatingActionButton(onClick = { onEditSite(0) }) { GlyphIcon(Glyph.Plus, Color.White) } },
+-    ) { pad ->
+-        LazyColumn(
+-            Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas),
+-            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+-        ) {
+-            if (Repo.sites.isEmpty()) item { Text("Belum ada tempat. Ketuk + untuk menambah.", color = MapsColors.Muted) }
+-            items(Repo.sites.toList()) { site -> SiteCard(site, onEdit = { onEditSite(site.id) }, onDelete = { toDelete = site }) }
+-            item { Spacer(Modifier.height(72.dp)) }
+-        }
+-    }
+-    toDelete?.let { site ->
+-        ConfirmDialog(
+-            "Hapus tempat?",
+-            "${site.name} beserta semua lantai, venue, event, dan videotron di dalamnya akan ikut terhapus.",
+-            onDismiss = { toDelete = null },
+-        ) { Repo.deleteSite(site.id); toDelete = null }
+-    }
+-}
+-
+-@Composable
+-private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
+-    val floors = Repo.floorsOf(site.id)
+-    var floorId by remember(site.id) { mutableIntStateOf(floors.firstOrNull()?.id ?: 0) }
+-    val floor = floors.firstOrNull { it.id == floorId } ?: floors.firstOrNull()
+-    var floorToDelete by remember { mutableStateOf<Floor?>(null) }
+-    var floorToEdit by remember { mutableStateOf<Floor?>(null) }
+-
+-    SoftCard(Modifier.fillMaxWidth()) {
+-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+-                GlyphBadge(Glyph.Pin, MapsColors.Blue, MapsColors.BlueLight)
+-                Column(Modifier.weight(1f)) {
+-                    Text(site.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+-                    Text("${siteTypeLabel(site.type)} - ${site.address}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+-                }
+-            }
+-            HorizontalDivider(color = MapsColors.Line)
+-            Text("Lantai", style = MaterialTheme.typography.labelMedium)
+-            if (floors.isEmpty()) Text("Belum ada lantai. Ketuk + Lantai.", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+-            else ChipRow(floors, floor, { it.name }) { floorId = it.id }
+-
+-            floor?.let { f ->
+-                val boards = Repo.videotrons.filter { it.floorId == f.id }
+-                Row(verticalAlignment = Alignment.CenterVertically) {
+-                    Text(
+-                        "${Repo.venues.count { it.floorId == f.id }} venue, ${boards.size} videotron",
+-                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+-                    )
+-                    TextButton(onClick = { floorToEdit = f }) { Text("Atur denah") }
+-                    TextButton(onClick = { floorToDelete = f }) { Text("Hapus lantai", color = MaterialTheme.colorScheme.error) }
+-                }
+-                Text(
+-                    if (f.planUrl.isBlank()) "Denah belum ditambahkan" else "Denah sudah ditambahkan",
+-                    style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
+-                )
+-                boards.forEach { vt ->
+-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                        GlyphIcon(Glyph.Tv, MapsColors.Muted, Modifier.size(20.dp))
+-                        Text(vt.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+-                        TextButton(onClick = { Repo.deleteVideotron(vt.id) }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+-                    }
+-                }
+-            }
+-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-                OutlinedButton(onClick = { Repo.addFloor(site.id); floorId = Repo.floorsOf(site.id).last().id }) { Text("+ Lantai") }
+-                if (floor != null) OutlinedButton(onClick = { Repo.addVideotron(floor.id) }) { Text("+ Videotron") }
+-            }
+-            HorizontalDivider(color = MapsColors.Line)
+-            Row {
+-                TextButton(onClick = onEdit) { Text("Ubah tempat") }
+-                TextButton(onClick = onDelete) { Text("Hapus tempat", color = MaterialTheme.colorScheme.error) }
+-            }
+-        }
+-    }
+-    floorToEdit?.let { f ->
+-        FloorFormDialog(f, onDismiss = { floorToEdit = null }) { saved -> Repo.saveFloor(saved); floorToEdit = null }
+-    }
+-    floorToDelete?.let { f ->
+-        ConfirmDialog(
+-            "Hapus lantai?", "${f.name} beserta venue dan videotron di lantai ini akan ikut terhapus.",
+-            onDismiss = { floorToDelete = null },
+-        ) { Repo.deleteFloor(f.id); floorToDelete = null }
+-    }
+-}
+-
+-@Composable
+-private fun FloorFormDialog(initial: Floor, onDismiss: () -> Unit, onSave: (Floor) -> Unit) {
+-    var name by remember { mutableStateOf(initial.name) }
+-    var url by remember { mutableStateOf(initial.planUrl) }
+-    var error by remember { mutableStateOf<String?>(null) }
+-    FormDialog("Atur Lantai & Denah", error, onDismiss, onSave = {
+-        val u = url.trim()
+-        when {
+-            name.isBlank() -> error = "Nama lantai wajib diisi"
+-            u.isNotEmpty() && !u.startsWith("https://") -> error = "Link denah harus diawali https://"
+-            else -> onSave(initial.copy(name = name.trim(), planUrl = u))
+-        }
+-    }) {
+-        OutlinedTextField(name, { name = it }, label = { Text("Nama lantai") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+-        OutlinedTextField(url, { url = it }, label = { Text("Link gambar denah (png/jpg/svg)") }, modifier = Modifier.fillMaxWidth())
+-        Text(
+-            "Denah berupa gambar statis. Kosongkan bila belum ada. Pin venue disimpan sebagai pecahan dari gambar, jadi tetap pas bila gambar diganti dengan rasio yang sama.",
+-            style = MaterialTheme.typography.bodySmall,
+-        )
+-    }
+-}
+-
+ /**
+  * Peta pemilih lokasi untuk form tempat:
+  * - kotak cari dengan saran langsung saat mengetik (Photon/OSM), diurutkan dari yang terdekat dengan posisi
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminSites.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminSites.kt
+new file mode 100644
+index 0000000..d718365
+--- /dev/null
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminSites.kt
+@@ -0,0 +1,304 @@
++@file:OptIn(ExperimentalMaterial3Api::class)
++
++package com.example.mallmap.ui
++
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.*
++import androidx.compose.runtime.*
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import com.example.mallmap.data.*
++
++// ======================= Kelola Tempat / Situs =======================
++
++/** Kata kunci tetap diingat setelah kembali dari form tambah/ubah tempat. */
++private object SiteListState {
++    var query by mutableStateOf("")
++}
++
++private fun matchesSite(s: Site, q: String): Boolean {
++    val hay = "${s.name} ${siteTypeText(s)} ${s.address}".lowercase()
++    return q.lowercase().split(' ').filter { it.isNotBlank() }.all { it in hay }
++}
++
++@Composable
++fun AdminSitesScreen(onBack: () -> Unit, onEditSite: (Int) -> Unit) {
++    var toDelete by remember { mutableStateOf<Site?>(null) }
++    val query = SiteListState.query
++    val shown = Repo.sites.filter { matchesSite(it, query) }
++
++    AppScaffold(
++        "Kelola Tempat / Situs", onBack,
++        fab = {
++            FloatingActionButton(
++                onClick = { onEditSite(0) },
++                containerColor = MapsColors.Blue, contentColor = Color.White, shape = CircleShape,
++            ) { GlyphIcon(Glyph.Plus, Color.White) }
++        },
++    ) { pad ->
++        Column(Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas)) {
++            Box(Modifier.fillMaxWidth().background(HeaderBrush).padding(12.dp)) {
++                OutlinedTextField(
++                    value = query, onValueChange = { SiteListState.query = it },
++                    placeholder = { Text("Cari nama atau alamat\u2026", maxLines = 1, overflow = TextOverflow.Ellipsis) },
++                    singleLine = true,
++                    trailingIcon = if (query.isNotEmpty()) {
++                        {
++                            Box(
++                                Modifier.size(40.dp).clip(CircleShape).clickable { SiteListState.query = "" },
++                                contentAlignment = Alignment.Center,
++                            ) { CloseIcon(MapsColors.Muted) }
++                        }
++                    } else null,
++                    shape = RoundedCornerShape(14.dp),
++                    colors = OutlinedTextFieldDefaults.colors(
++                        focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
++                        focusedBorderColor = Color.White, unfocusedBorderColor = Color.Transparent,
++                        focusedTextColor = MapsColors.Ink, unfocusedTextColor = MapsColors.Ink,
++                    ),
++                    modifier = Modifier.fillMaxWidth(),
++                )
++            }
++            LazyColumn(
++                Modifier.weight(1f).fillMaxWidth(),
++                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
++                verticalArrangement = Arrangement.spacedBy(12.dp),
++            ) {
++                if (shown.isEmpty()) item {
++                    Text(
++                        if (Repo.sites.isEmpty()) "Belum ada tempat. Ketuk tombol + biru untuk menambah."
++                        else "Tidak ada tempat yang cocok. Coba kata kunci lain.",
++                        Modifier.fillMaxWidth().padding(24.dp), color = MapsColors.Muted, textAlign = TextAlign.Center,
++                    )
++                }
++                items(shown, key = { it.id }) { site ->
++                    SiteCard(site, onEdit = { onEditSite(site.id) }, onDelete = { toDelete = site })
++                }
++            }
++        }
++    }
++    toDelete?.let { site ->
++        ConfirmDialog(
++            "Hapus tempat?",
++            "${site.name} beserta semua lantai, venue, event, dan videotron di dalamnya akan ikut terhapus.",
++            onDismiss = { toDelete = null },
++        ) { Repo.deleteSite(site.id); toDelete = null }
++    }
++}
++
++/** Titik tiga dengan popup Ubah / Hapus. */
++@Composable
++private fun EditDeleteMenu(editLabel: String, deleteLabel: String, onEdit: () -> Unit, onDelete: () -> Unit) {
++    var open by remember { mutableStateOf(false) }
++    Box {
++        Box(
++            Modifier.size(36.dp).clip(CircleShape).clickable { open = true },
++            contentAlignment = Alignment.Center,
++        ) { MoreIcon(MapsColors.Muted) }
++        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
++            DropdownMenuItem(text = { Text(editLabel) }, onClick = { open = false; onEdit() })
++            DropdownMenuItem(
++                text = { Text(deleteLabel, color = MaterialTheme.colorScheme.error) },
++                onClick = { open = false; onDelete() },
++            )
++        }
++    }
++}
++
++@Composable
++private fun SiteCard(site: Site, onEdit: () -> Unit, onDelete: () -> Unit) {
++    val floors = Repo.floorsOf(site.id)
++    var floorId by rememberSaveable(site.id) { mutableIntStateOf(0) } // 0 = belum dipilih
++    val floor = floors.firstOrNull { it.id == floorId }
++    var floorMenu by remember { mutableStateOf(false) }
++    var floorForm by remember { mutableStateOf<Floor?>(null) } // id 0 = lantai baru
++    var floorToDelete by remember { mutableStateOf<Floor?>(null) }
++    var vtForm by remember { mutableStateOf<Videotron?>(null) }
++    var vtToDelete by remember { mutableStateOf<Videotron?>(null) }
++
++    Card(
++        Modifier.fillMaxWidth(),
++        shape = RoundedCornerShape(18.dp),
++        colors = CardDefaults.cardColors(containerColor = Color.White),
++        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
++    ) {
++        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++            // Nama + alamat sebaris dengan menu titik tiga di ujung kanan
++            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                Box(
++                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(MapsColors.BlueLight),
++                    contentAlignment = Alignment.Center,
++                ) { GlyphIcon(Glyph.Pin, MapsColors.Blue, Modifier.size(22.dp)) }
++                Column(Modifier.weight(1f)) {
++                    Text(site.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
++                    Text(
++                        listOf(siteTypeText(site), site.address).filter { it.isNotBlank() }.joinToString(" \u00B7 "),
++                        style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
++                        maxLines = 2, overflow = TextOverflow.Ellipsis,
++                    )
++                }
++                EditDeleteMenu("Ubah tempat", "Hapus tempat", onEdit, onDelete)
++            }
++            HorizontalDivider(color = MapsColors.Line)
++
++            Box {
++                PickerField(
++                    label = "Lantai",
++                    value = floor?.name.orEmpty(),
++                    placeholder = if (floors.isEmpty()) "Belum ada lantai" else "Pilih lantai",
++                    onClick = { floorMenu = true },
++                    modifier = Modifier.fillMaxWidth(),
++                )
++                DropdownMenu(expanded = floorMenu, onDismissRequest = { floorMenu = false }) {
++                    DropdownMenuItem(
++                        text = { Text("+ Tambah lantai", color = MapsColors.Blue, fontWeight = FontWeight.Bold) },
++                        onClick = { floorMenu = false; floorForm = Floor(0, site.id, 0, "") },
++                    )
++                    floors.forEach { f ->
++                        DropdownMenuItem(text = { Text(f.name) }, onClick = { floorMenu = false; floorId = f.id })
++                    }
++                }
++            }
++            floor?.let { f ->
++                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                    Button(
++                        onClick = { floorForm = f }, modifier = Modifier.weight(1f),
++                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
++                        colors = ButtonDefaults.buttonColors(containerColor = MapsColors.Blue, contentColor = Color.White),
++                    ) { Text("Ubah nama & denah", maxLines = 1, overflow = TextOverflow.Ellipsis) }
++                    OutlinedButton(
++                        onClick = { floorToDelete = f }, modifier = Modifier.weight(1f),
++                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp),
++                        border = BorderStroke(1.dp, MapsColors.Red),
++                    ) { Text("Hapus lantai", color = MapsColors.Red, maxLines = 1) }
++                }
++            }
++            HorizontalDivider(color = MapsColors.Line)
++
++            // Videotron milik tempat: di salah satu lantai, atau di area lain (parkiran, fasad, dll.)
++            Text("Videotron", style = MaterialTheme.typography.labelMedium, color = MapsColors.Muted)
++            Repo.videotronsOf(site.id).forEach { vt ->
++                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                    GlyphIcon(Glyph.Tv, MapsColors.Blue, Modifier.size(20.dp))
++                    Column(Modifier.weight(1f)) {
++                        Text(vt.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
++                        Text(
++                            listOf(Repo.floorOfVideotron(vt)?.name ?: "Di luar lantai", vt.locationDesc)
++                                .filter { it.isNotBlank() }.distinct().joinToString(" \u00B7 "),
++                            style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
++                        )
++                    }
++                    EditDeleteMenu("Ubah videotron", "Hapus videotron", { vtForm = vt }, { vtToDelete = vt })
++                }
++            }
++            TextButton(onClick = {
++                val n = (Repo.videotrons.maxOfOrNull { it.id } ?: 0) + 1
++                vtForm = Videotron(0, floorId = floor?.id, name = "Videotron $n", locationDesc = "", x = 950f, y = 230f, siteId = site.id)
++            }) { Text("+ Tambah videotron") }
++        }
++    }
++
++    floorForm?.let { initial ->
++        FloorFormDialog(initial, floors, onDismiss = { floorForm = null }) { saved ->
++            if (saved.id == 0) Repo.addFloor(site.id, saved.name, saved.planUrl) { newId -> floorId = newId }
++            else Repo.saveFloor(saved)
++            floorForm = null
++        }
++    }
++    floorToDelete?.let { f ->
++        ConfirmDialog(
++            "Hapus lantai?",
++            "${f.name} beserta venue dan event venue di lantai ini akan ikut terhapus. Videotron tetap ada, menjadi \"Di luar lantai\".",
++            onDismiss = { floorToDelete = null },
++        ) { Repo.deleteFloor(f.id); floorId = 0; floorToDelete = null }
++    }
++    vtForm?.let { initial ->
++        VideotronFormDialog(initial, floors, onDismiss = { vtForm = null }) { saved ->
++            Repo.saveVideotron(saved); vtForm = null
++        }
++    }
++    vtToDelete?.let { vt ->
++        ConfirmDialog(
++            "Hapus videotron?", "${vt.name} beserta jadwal tayangnya akan dihapus.",
++            onDismiss = { vtToDelete = null },
++        ) { Repo.deleteVideotron(vt.id); vtToDelete = null }
++    }
++}
++
++/** Popup tambah (id 0) atau ubah lantai: nama dan link gambar denah. */
++@Composable
++private fun FloorFormDialog(initial: Floor, siteFloors: List<Floor>, onDismiss: () -> Unit, onSave: (Floor) -> Unit) {
++    var name by remember { mutableStateOf(initial.name) }
++    var url by remember { mutableStateOf(initial.planUrl) }
++    var error by remember { mutableStateOf<String?>(null) }
++    FormDialog(if (initial.id == 0) "Tambah lantai" else "Ubah nama & denah", error, onDismiss, onSave = {
++        val n = name.trim()
++        val u = url.trim()
++        when {
++            n.isEmpty() -> error = "Nama lantai wajib diisi"
++            siteFloors.any { it.id != initial.id && it.name.equals(n, ignoreCase = true) } -> error = "Nama lantai sudah ada"
++            u.isNotEmpty() && !u.startsWith("https://") -> error = "Link denah harus diawali https://"
++            else -> onSave(initial.copy(name = n, planUrl = u))
++        }
++    }) {
++        OutlinedTextField(
++            name, { name = it; error = null }, label = { Text("Nama lantai") }, singleLine = true,
++            supportingText = { Text("Contoh: B1, LG, G, UG, 1, 2") }, modifier = Modifier.fillMaxWidth(),
++        )
++        OutlinedTextField(
++            url, { url = it; error = null }, label = { Text("Link gambar denah (opsional)") },
++            modifier = Modifier.fillMaxWidth(),
++        )
++    }
++}
++
++@Composable
++private fun VideotronFormDialog(initial: Videotron, siteFloors: List<Floor>, onDismiss: () -> Unit, onSave: (Videotron) -> Unit) {
++    var name by remember { mutableStateOf(initial.name) }
++    var floorId by remember { mutableStateOf(initial.floorId) }
++    var location by remember { mutableStateOf(initial.locationDesc) }
++    var menu by remember { mutableStateOf(false) }
++    var error by remember { mutableStateOf<String?>(null) }
++    FormDialog(if (initial.id == 0) "Tambah videotron" else "Ubah videotron", error, onDismiss, onSave = {
++        when {
++            name.isBlank() -> error = "Nama videotron wajib diisi"
++            floorId == null && location.isBlank() -> error = "Isi keterangan lokasi, mis. Parkiran timur"
++            else -> onSave(initial.copy(name = name.trim(), floorId = floorId, locationDesc = location.trim()))
++        }
++    }) {
++        OutlinedTextField(name, { name = it; error = null }, label = { Text("Nama videotron") }, singleLine = true, modifier = Modifier.fillMaxWidth())
++        Box {
++            PickerField(
++                label = "Lantai (opsional)",
++                value = siteFloors.firstOrNull { it.id == floorId }?.name ?: "Di luar lantai",
++                placeholder = "",
++                onClick = { menu = true },
++                modifier = Modifier.fillMaxWidth(),
++            )
++            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
++                DropdownMenuItem(text = { Text("Di luar lantai") }, onClick = { floorId = null; menu = false; error = null })
++                siteFloors.forEach { f ->
++                    DropdownMenuItem(text = { Text(f.name) }, onClick = { floorId = f.id; menu = false; error = null })
++                }
++            }
++        }
++        OutlinedTextField(
++            location, { location = it; error = null }, label = { Text("Keterangan lokasi") },
++            supportingText = { Text("Contoh: Parkiran timur, fasad depan") }, modifier = Modifier.fillMaxWidth(),
++        )
++    }
++}
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminVenues.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminVenues.kt
+index a3f910c..571d731 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminVenues.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/AdminVenues.kt
+@@ -60,7 +60,7 @@ private fun sortVenues(list: List<Venue>, sort: VenueSort): List<Venue> {
+         VenueSort.NameAsc -> list.sortedWith(byName)
+         VenueSort.NameDesc -> list.sortedByDescending { it.name.lowercase() }
+         VenueSort.Newest -> list.sortedByDescending { it.id }
+-        VenueSort.ByFloor -> list.sortedWith(compareBy<Venue> { floorOf(it)?.level ?: Int.MAX_VALUE }.then(byName))
++        VenueSort.ByFloor -> list.sortedWith(compareBy<Venue> { v -> floorOf(v)?.let { floorOrder(it) } ?: Int.MAX_VALUE }.then(byName))
+         VenueSort.ByCategory -> list.sortedWith(
+             compareBy<Venue> { Repo.category(it.categoryId)?.name?.lowercase() ?: "\uFFFF" }.then(byName),
+         )
+@@ -220,7 +220,7 @@ fun AdminVenuesScreen(onBack: () -> Unit, onEdit: (venueId: Int, siteId: Int) ->
+ 
+     toDelete?.let { v ->
+         ConfirmDialog(
+-            "Hapus venue?", "\u201C${v.name}\u201D akan dihapus.",
++            "Hapus venue?", "\u201C${v.name}\u201D akan dihapus, termasuk event yang menempel pada venue ini.",
+             onDismiss = { toDelete = null },
+         ) { Repo.deleteVenue(v.id); toDelete = null }
+     }
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt
+index 8c215f9..b85b268 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/MainScreens.kt
+@@ -243,7 +243,7 @@ private fun VideotronPicker(pad: PaddingValues, query: String, onQuery: (String)
+     val q = query.trim()
+     // Hasil langsung berubah tiap huruf diketik: cocok dengan nama, deskripsi lokasi, lantai, atau nama tempat.
+     val results = Repo.videotrons.filter { v ->
+-        q.isEmpty() || listOf(v.name, v.locationDesc, Repo.floor(v.floorId).name, Repo.siteOfFloor(v.floorId).name)
++        q.isEmpty() || listOfNotNull(v.name, v.locationDesc, Repo.floorOfVideotron(v)?.name, Repo.siteOfVideotron(v)?.name)
+             .any { it.contains(q, ignoreCase = true) }
+     }
+     Column(Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas)) {
+@@ -282,8 +282,8 @@ private fun VideotronPicker(pad: PaddingValues, query: String, onQuery: (String)
+ 
+ @Composable
+ private fun VideotronOption(v: Videotron, onClick: () -> Unit) {
+-    val floor = Repo.floor(v.floorId)
+-    val site = Repo.siteOfFloor(v.floorId)
++    val floor = Repo.floorOfVideotron(v)
++    val site = Repo.siteOfVideotron(v)
+     Card(
+         Modifier.fillMaxWidth().clickable(onClick = onClick),
+         shape = RoundedCornerShape(16.dp),
+@@ -296,7 +296,7 @@ private fun VideotronOption(v: Videotron, onClick: () -> Unit) {
+             }
+             Column(Modifier.weight(1f)) {
+                 Text(v.name, fontWeight = FontWeight.Bold)
+-                Text("${site.name} \u00B7 ${floor.name}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
++                Text(listOfNotNull(site?.name, floor?.name).joinToString(" \u00B7 "), style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+                 if (v.locationDesc.isNotBlank()) Text(v.locationDesc, style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+             }
+             Text("\u203A", fontSize = 26.sp, color = MapsColors.Blue)
+@@ -333,14 +333,14 @@ private fun VideotronPlayer(pad: PaddingValues, vt: Videotron, fullscreen: Boole
+ 
+ @Composable
+ private fun VideotronInfoCard(vt: Videotron) {
+-    val floor = Repo.floor(vt.floorId)
+-    val site = Repo.siteOfFloor(vt.floorId)
++    val floor = Repo.floorOfVideotron(vt)
++    val site = Repo.siteOfVideotron(vt)
+     Column(
+         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+             .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))).padding(16.dp),
+     ) {
+         Text(vt.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+-        Text("${site.name} \u00B7 ${floor.name}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
++        Text(listOfNotNull(site?.name, floor?.name).joinToString(" \u00B7 "), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+         if (vt.locationDesc.isNotBlank()) Text(vt.locationDesc, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+     }
+ }
+diff --git a/shared/src/commonMain/kotlin/com/example/mallmap/ui/PlaceCard.kt b/shared/src/commonMain/kotlin/com/example/mallmap/ui/PlaceCard.kt
+index f3afac2..7f15e2e 100644
+--- a/shared/src/commonMain/kotlin/com/example/mallmap/ui/PlaceCard.kt
++++ b/shared/src/commonMain/kotlin/com/example/mallmap/ui/PlaceCard.kt
+@@ -23,6 +23,7 @@ import com.example.mallmap.data.Repo
+ import com.example.mallmap.data.Site
+ import com.example.mallmap.data.Videotron
+ import com.example.mallmap.data.endDate
++import com.example.mallmap.data.floorCode
+ import com.example.mallmap.data.timeLabel
+ import com.example.mallmap.data.today
+ import com.example.mallmap.data.timeLabelOrAllDay
+@@ -95,7 +96,7 @@ private fun MainCard(
+     val uri = LocalUriHandler.current
+     var expanded by remember(place) { mutableStateOf(true) }
+     val events = remember(site?.id, Repo.events.toList()) { if (site == null) emptyList() else currentEvents(site.id) }
+-    val videotrons = if (site == null) emptyList() else Repo.videotrons.filter { v -> floors.any { it.id == v.floorId } }
++    val videotrons = if (site == null) emptyList() else Repo.videotronsOf(site.id)
+ 
+     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+         item {
+@@ -161,7 +162,7 @@ private fun MainCard(
+                         Box(
+                             Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(MapsColors.BlueLight),
+                             contentAlignment = Alignment.Center,
+-                        ) { Text("${f.level}", color = MapsColors.BlueDark, fontWeight = FontWeight.Bold) }
++                        ) { Text(floorCode(f), color = MapsColors.BlueDark, fontWeight = FontWeight.Bold) }
+                         Column(Modifier.weight(1f)) {
+                             Text(f.name, fontWeight = FontWeight.Medium)
+                             Text("$count venue", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+diff --git a/shared/src/commonTest/kotlin/com/example/mallmap/FloorOrderTest.kt b/shared/src/commonTest/kotlin/com/example/mallmap/FloorOrderTest.kt
+new file mode 100644
+index 0000000..a096a73
+--- /dev/null
++++ b/shared/src/commonTest/kotlin/com/example/mallmap/FloorOrderTest.kt
+@@ -0,0 +1,22 @@
++package com.example.mallmap
++
++import com.example.mallmap.data.floorLevelOf
++import kotlin.test.Test
++import kotlin.test.assertEquals
++import kotlin.test.assertNull
++
++class FloorOrderTest {
++    @Test
++    fun urutanDariBasementKeAtas() {
++        val names = listOf("2", "UG", "Lantai 1", "B1", "G", "LG", "Basement 2")
++        assertEquals(
++            listOf("Basement 2", "B1", "LG", "G", "UG", "Lantai 1", "2"),
++            names.sortedBy { floorLevelOf(it) },
++        )
++    }
++
++    @Test
++    fun namaTidakDikenal() {
++        assertNull(floorLevelOf("Rooftop"))
++    }
++}

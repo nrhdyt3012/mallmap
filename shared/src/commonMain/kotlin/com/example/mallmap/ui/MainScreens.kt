@@ -16,6 +16,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mallmap.data.today
+import com.example.mallmap.data.isoDate
+import com.example.mallmap.data.daysLabel
+import com.example.mallmap.data.contractStatus
 import com.example.mallmap.data.BLOCK_GRACE_SECONDS
 import com.example.mallmap.data.MediaKind
 import com.example.mallmap.data.Repo
@@ -150,9 +154,12 @@ private fun playerHtml(videotronId: Int): String {
         Repo.adContents.firstOrNull { it.id == s.adContentId }?.let { a ->
             val kind = mediaKindOf(a.videoUrl, a.isImage)
             val src = if (kind == MediaKind.YOUTUBE) youtubeId(a.videoUrl).orEmpty() else a.videoUrl
-            "[${js(src)},${js(kind.name)},${a.durationSec},${js(s.startAt)},${js(s.endAt)},${js(a.title)}]"
+            "[${js(src)},${js(kind.name)},${a.durationSec},${js(s.startAt)},${js(s.endAt)},${js(a.title)},${js(s.days)},${js(s.startDate)},${js(s.endDate)}]"
         }
     }.joinToString(",")
+    val vt = Repo.videotrons.firstOrNull { it.id == videotronId }
+    val openAt = js(vt?.openAt.orEmpty())
+    val closeAt = js(vt?.closeAt.orEmpty())
     return """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font:14px sans-serif;overflow:hidden}
@@ -167,7 +174,7 @@ body{display:flex;flex-direction:column}
 <div id="st"></div>
 <div id="bar"><button id="pp">&#10074;&#10074;</button><span id="t"></span><button id="sp">1x</button><button id="mu">Suara</button><button id="fs">&#9974;</button></div>
 <script>
-var L=[$items],i=0,rate=1,muted=true,userMute=null,playing=true,fsOn=false,el=null,yt=null,tok=0,timer=null,GRACE=$BLOCK_GRACE_SECONDS;
+var L=[$items],i=0,rate=1,muted=true,userMute=null,playing=true,fsOn=false,el=null,yt=null,tok=0,timer=null,GRACE=$BLOCK_GRACE_SECONDS,OPEN=$openAt,CLOSE=$closeAt;
 var RATES=[0.5,1,1.25,1.5,2];
 function g(x){return document.getElementById(x)}
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
@@ -194,11 +201,20 @@ ui()}
 window.addEventListener('message',function(e){if(!yt||e.source!==yt.contentWindow)return;var d;try{d=JSON.parse(e.data)}catch(x){return}
 var ps=d.event==='onStateChange'?d.info:(d.event==='infoDelivery'&&d.info&&d.info.playerState!==undefined?d.info.playerState:null);
 if(ps===0)done(tok);else if(d.event==='onError')done(tok,3000)});
+function akhir(e){return e==='23:59'?'24:00':e}
+function inRange(t,s,e){e=akhir(e);return s<e?t>=s&&t<e:t>=s||t<e}
+function dua(x){return (x<10?'0':'')+x}
+function aktif(a,n,t){if(!inRange(t,a[3],a[4]))return false;
+var d=new Date(n),e=akhir(a[4]);if(e<=a[3]&&t<e)d.setDate(d.getDate()-1);
+var iso=d.getFullYear()+'-'+dua(d.getMonth()+1)+'-'+dua(d.getDate());
+return a[6].indexOf(String(d.getDay()||7))>=0&&(!a[7]||iso>=a[7])&&(!a[8]||iso<=a[8])}
+function idle(msg){tok++;el=null;yt=null;g('st').textContent=msg;g('t').textContent='';timer=setTimeout(tick,5000)}
 function tick(){var n=new Date(),t=n.toTimeString().slice(0,5),ns=n.getHours()*3600+n.getMinutes()*60+n.getSeconds();
-var on=L.filter(function(a){return a[3]<a[4]?t>=a[3]&&t<a[4]:t>=a[3]||t<a[4]});
-if(!on.length){tok++;el=null;yt=null;g('st').textContent='Tidak ada iklan pada jam '+t;g('t').textContent='';timer=setTimeout(tick,5000);return}
+if(OPEN&&CLOSE&&!inRange(t,OPEN,CLOSE)){idle('Layar di luar jam operasional');return}
+var on=L.filter(function(a){return aktif(a,n,t)});
+if(!on.length){idle('Tidak ada iklan pada jam '+t);return}
 var a=on[i++%on.length];show(a);g('t').textContent=a[5];
-var em=(+a[4].slice(0,2))*60+(+a[4].slice(3,5)),rem=((em*60-ns)%86400+86400)%86400;if(rem===0)rem=86400;
+var end=akhir(a[4]),em=(+end.slice(0,2))*60+(+end.slice(3,5)),rem=((em*60-ns)%86400+86400)%86400;if(rem===0)rem=86400;
 timer=setTimeout(advance,Math.min(a[2],rem+GRACE)*1000)}
 g('pp').onclick=function(){playing=!playing;apply()};
 g('sp').onclick=function(){rate=RATES[(RATES.indexOf(rate)+1)%RATES.length];apply()};
@@ -243,7 +259,7 @@ private fun VideotronPicker(pad: PaddingValues, query: String, onQuery: (String)
     val q = query.trim()
     // Hasil langsung berubah tiap huruf diketik: cocok dengan nama, deskripsi lokasi, lantai, atau nama tempat.
     val results = Repo.videotrons.filter { v ->
-        q.isEmpty() || listOf(v.name, v.locationDesc, Repo.floor(v.floorId).name, Repo.siteOfFloor(v.floorId).name)
+        q.isEmpty() || listOfNotNull(v.name, v.locationDesc, Repo.floorOfVideotron(v)?.name, Repo.siteOfVideotron(v)?.name)
             .any { it.contains(q, ignoreCase = true) }
     }
     Column(Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas)) {
@@ -282,8 +298,8 @@ private fun VideotronPicker(pad: PaddingValues, query: String, onQuery: (String)
 
 @Composable
 private fun VideotronOption(v: Videotron, onClick: () -> Unit) {
-    val floor = Repo.floor(v.floorId)
-    val site = Repo.siteOfFloor(v.floorId)
+    val floor = Repo.floorOfVideotron(v)
+    val site = Repo.siteOfVideotron(v)
     Card(
         Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
@@ -296,7 +312,7 @@ private fun VideotronOption(v: Videotron, onClick: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text(v.name, fontWeight = FontWeight.Bold)
-                Text("${site.name} \u00B7 ${floor.name}", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+                Text(listOfNotNull(site?.name, floor?.name).joinToString(" \u00B7 "), style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
                 if (v.locationDesc.isNotBlank()) Text(v.locationDesc, style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
             }
             Text("\u203A", fontSize = 26.sp, color = MapsColors.Blue)
@@ -333,15 +349,20 @@ private fun VideotronPlayer(pad: PaddingValues, vt: Videotron, fullscreen: Boole
 
 @Composable
 private fun VideotronInfoCard(vt: Videotron) {
-    val floor = Repo.floor(vt.floorId)
-    val site = Repo.siteOfFloor(vt.floorId)
+    val floor = Repo.floorOfVideotron(vt)
+    val site = Repo.siteOfVideotron(vt)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
             .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))).padding(16.dp),
     ) {
         Text(vt.name, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text("${site.name} \u00B7 ${floor.name}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+        Text(listOfNotNull(site?.name, floor?.name).joinToString(" \u00B7 "), color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
         if (vt.locationDesc.isNotBlank()) Text(vt.locationDesc, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+        val spec = listOf(
+            vt.screenSize, if (vt.orientation == "portrait") "Vertikal" else "Horizontal", vt.resolution, vt.aspectRatio,
+            if (vt.openAt.isNotBlank()) "Buka ${vt.openAt}\u2013${vt.closeAt}" else "24 jam",
+        ).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+        Text(spec, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -362,7 +383,9 @@ private fun ScheduleBlockCard(b: ScheduleBlock) {
                 Text(b.end, color = MapsColors.BlueDark, fontWeight = FontWeight.Bold)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                b.schedules.forEach { s ->
+                // pengunjung tidak perlu melihat kontrak yang sudah berakhir
+                val todayIso = isoDate(today())
+                b.schedules.filter { contractStatus(it.startDate, it.endDate, todayIso) == null }.forEach { s ->
                     val ad = Repo.adContents.firstOrNull { it.id == s.adContentId }
                     if (ad == null) Text("-") else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val kind = mediaKindOf(ad.videoUrl, ad.isImage)
@@ -374,7 +397,7 @@ private fun ScheduleBlockCard(b: ScheduleBlock) {
                         Text(ad.title, modifier = Modifier.weight(1f))
                     }
                 }
-                Text("Berulang setiap hari", style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
+                Text(daysLabel(b.days), style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
             }
         }
     }

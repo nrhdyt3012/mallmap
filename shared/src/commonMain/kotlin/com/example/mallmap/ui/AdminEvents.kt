@@ -45,10 +45,10 @@ private enum class EventSort(val label: String) {
 
 private enum class FormPicker { Site, Venue, Dates, StartClock, EndClock }
 
-private val HeaderBrush get() = Brush.verticalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))
+internal val HeaderBrush get() = Brush.verticalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))
 
 // ---------- Pencarian data venue / tempat ----------
-private fun adminSiteOf(v: Venue): Site? =
+internal fun adminSiteOf(v: Venue): Site? =
     Repo.floors.firstOrNull { it.id == v.floorId }?.let { f -> Repo.sites.firstOrNull { it.id == f.siteId } }
 
 private fun venueSubtitle(v: Venue): String =
@@ -63,7 +63,7 @@ private val SITE_TYPE_LABELS = mapOf(
     "mall" to "Mal", "hospital" to "Rumah sakit", "campus" to "Kampus",
     "airport" to "Bandara", "station" to "Stasiun", "other" to "Lainnya",
 )
-private fun siteTypeText(s: Site) = SITE_TYPE_LABELS[s.type] ?: s.type
+internal fun siteTypeText(s: Site) = SITE_TYPE_LABELS[s.type] ?: s.type
 
 private fun matchesQuery(e: Event, q: String): Boolean {
     if (q.isBlank()) return true
@@ -98,14 +98,14 @@ private fun blankEvent(): Event {
 
 // ---------- Ikon kecil (digambar sendiri, tanpa material-icons-extended) ----------
 @Composable
-private fun SearchIcon(tint: Color) = Canvas(Modifier.size(20.dp)) {
+internal fun SearchIcon(tint: Color) = Canvas(Modifier.size(20.dp)) {
     val sw = size.width * 0.11f
     drawCircle(tint, radius = size.width * 0.3f, center = Offset(size.width * 0.42f, size.height * 0.42f), style = Stroke(sw))
     drawLine(tint, Offset(size.width * 0.65f, size.height * 0.65f), Offset(size.width * 0.9f, size.height * 0.9f), sw, StrokeCap.Round)
 }
 
 @Composable
-private fun CloseIcon(tint: Color, size: Int = 14) = Canvas(Modifier.size(size.dp)) {
+internal fun CloseIcon(tint: Color, size: Int = 14) = Canvas(Modifier.size(size.dp)) {
     val sw = this.size.width * 0.14f
     drawLine(tint, Offset(this.size.width * 0.15f, this.size.height * 0.15f), Offset(this.size.width * 0.85f, this.size.height * 0.85f), sw, StrokeCap.Round)
     drawLine(tint, Offset(this.size.width * 0.85f, this.size.height * 0.15f), Offset(this.size.width * 0.15f, this.size.height * 0.85f), sw, StrokeCap.Round)
@@ -119,7 +119,7 @@ private fun ChevronDown(tint: Color) = Canvas(Modifier.size(16.dp)) {
 }
 
 @Composable
-private fun MenuLinesIcon(tint: Color) = Canvas(Modifier.size(22.dp)) {
+internal fun MenuLinesIcon(tint: Color) = Canvas(Modifier.size(22.dp)) {
     val sw = size.height * 0.1f
     for (i in 0..2) {
         val y = size.height * (0.22f + 0.28f * i)
@@ -128,12 +128,12 @@ private fun MenuLinesIcon(tint: Color) = Canvas(Modifier.size(22.dp)) {
 }
 
 @Composable
-private fun MoreIcon(tint: Color) = Canvas(Modifier.size(20.dp)) {
+internal fun MoreIcon(tint: Color) = Canvas(Modifier.size(20.dp)) {
     for (i in 0..2) drawCircle(tint, radius = size.width * 0.085f, center = Offset(size.width * 0.5f, size.height * (0.2f + 0.3f * i)))
 }
 
 @Composable
-private fun CheckIcon(tint: Color) = Canvas(Modifier.size(18.dp)) {
+internal fun CheckIcon(tint: Color) = Canvas(Modifier.size(18.dp)) {
     val sw = size.width * 0.13f
     drawLine(tint, Offset(size.width * 0.12f, size.height * 0.55f), Offset(size.width * 0.4f, size.height * 0.8f), sw, StrokeCap.Round)
     drawLine(tint, Offset(size.width * 0.4f, size.height * 0.8f), Offset(size.width * 0.88f, size.height * 0.22f), sw, StrokeCap.Round)
@@ -149,7 +149,7 @@ private fun NavCircle(symbol: String, onClick: () -> Unit) {
 
 /** Kolom bergaya input yang membuka dialog saat diketuk. */
 @Composable
-private fun PickerField(
+internal fun PickerField(
     label: String,
     value: String,
     placeholder: String,
@@ -181,7 +181,7 @@ private fun PickerField(
 }
 
 @Composable
-private fun DialogHeader(title: String, subtitle: String) {
+internal fun DialogHeader(title: String, subtitle: String) {
     Column(
         Modifier.fillMaxWidth().background(HeaderBrush).padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -731,8 +731,9 @@ private fun SitePickerDialog(selected: List<Int>, onDismiss: () -> Unit, onConfi
 
 // ======================= Dialog kalender rentang =======================
 @Composable
-private fun DateRangeDialog(
+internal fun DateRangeDialog(
     initialStart: CalDate, initialEnd: CalDate, todayDate: CalDate,
+    title: String = "Pilih tanggal event",
     onDismiss: () -> Unit, onPick: (CalDate, CalDate) -> Unit,
 ) {
     var start by remember { mutableStateOf<CalDate?>(initialStart) }
@@ -766,7 +767,7 @@ private fun DateRangeDialog(
     }
     val hint = when {
         rs == null -> "Ketuk tanggal mulai."
-        re == null -> "Ketuk tanggal selesai, atau langsung tekan Pilih untuk event satu hari."
+        re == null -> "Ketuk tanggal selesai, atau langsung tekan Pilih untuk satu hari."
         else -> "Ketuk tanggal lain untuk mengubah rentang."
     }
 
@@ -782,7 +783,7 @@ private fun DateRangeDialog(
                 ) {
                     NavCircle("\u2039") { shift(-1) }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Pilih tanggal event", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                        Text(title, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
                         Text(
                             "${MONTH_NAMES[month - 1]} $year", color = Color.White,
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
@@ -865,8 +866,8 @@ private fun RangeDayCell(d: CalDate, start: CalDate?, end: CalDate?, today: CalD
 
 // ======================= Dialog jam (jam dinding) =======================
 @Composable
-private fun ClockDialog(
-    title: String, initial: String?, fallback: String,
+internal fun ClockDialog(
+    title: String, initial: String?, fallback: String, allowClear: Boolean = true,
     onDismiss: () -> Unit, onClear: () -> Unit, onPick: (String) -> Unit,
 ) {
     val base = initial ?: fallback
@@ -876,21 +877,31 @@ private fun ClockDialog(
         is24Hour = true,
     )
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.widthIn(max = 380.dp).fillMaxWidth(0.92f),
-            shape = RoundedCornerShape(20.dp), color = Color.White,
-        ) {
-            Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
-                TimePicker(state = state)
-                if (initial != null) TextButton(onClick = onClear) { Text("Kosongkan jam (sepanjang hari)") }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) { Text("Batal") }
-                    Spacer(Modifier.width(8.dp))
-                    Button(
-                        onClick = { onPick(clock(state.hour, state.minute)) },
-                        colors = ButtonDefaults.buttonColors(containerColor = MapsColors.Blue, contentColor = Color.White),
-                    ) { Text("Pilih") }
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            // Layar lebar: angka dan jam dinding berdampingan (lebih pendek). Layar sempit: atas-bawah.
+            val wide = maxWidth >= 600.dp
+            Surface(
+                Modifier.widthIn(max = if (wide) 580.dp else 380.dp).fillMaxWidth(0.94f),
+                shape = RoundedCornerShape(20.dp), color = Color.White,
+            ) {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth())
+                    TimePicker(
+                        state = state,
+                        layoutType = if (wide) TimePickerLayoutType.Horizontal else TimePickerLayoutType.Vertical,
+                    )
+                    if (initial != null && allowClear) TextButton(onClick = onClear) { Text("Kosongkan jam (sepanjang hari)") }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = onDismiss) { Text("Batal") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { onPick(clock(state.hour, state.minute)) },
+                            colors = ButtonDefaults.buttonColors(containerColor = MapsColors.Blue, contentColor = Color.White),
+                        ) { Text("Pilih") }
+                    }
                 }
             }
         }
