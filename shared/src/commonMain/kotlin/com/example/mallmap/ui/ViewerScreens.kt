@@ -127,6 +127,7 @@ fun VenueDetailScreen(venueId: Int, onBack: () -> Unit, onMap: () -> Unit) {
                         Text(e.title, fontWeight = FontWeight.Bold)
                         Text("${e.startAt} - ${e.endAt}", style = MaterialTheme.typography.bodySmall)
                         Text(e.description)
+                        AddToCalendarButton(e)
                     }
                 }
             }

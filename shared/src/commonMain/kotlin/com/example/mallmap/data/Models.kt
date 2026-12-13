@@ -58,7 +58,15 @@ advertiser: String, val durationSec: Int, val videoUrl: String = "", val
     List<AdSchedule> = emptyList(),
 )
 @Serializable data class LoginReq(val email: String, val password: String)
-@Serializable data class LoginResp(val token: String, val name: String = "")
+@Serializable data class LoginResp(
+    val token: String, val id: Int = 0, val name: String = "", val email: String = "",
+    val gender: String = "", val role: String = "viewer",
+)
+@Serializable data class User(val id: Int, val name: String, val email: String, val gender: String = "", val role: String = "viewer")
+/** Form pengguna untuk superadmin; [password] kosong saat ubah = tidak diganti. */
+@Serializable data class UserReq(
+    val id: Int, val name: String, val gender: String, val role: String, val email: String, val password: String = "",
+)
 @Serializable data class BlockItem(
     val adContentId: Int, val startDate: String = "", val endDate: String = "", val dailyTarget: Int = 0,
 )

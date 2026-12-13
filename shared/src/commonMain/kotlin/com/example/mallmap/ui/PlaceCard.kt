@@ -290,7 +290,9 @@ private fun EventRow(e: Event, onVenue: (Int) -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(e.title, fontWeight = FontWeight.Bold)
                 if (venue != null) Text(venue.name, style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted)
-                Text(e.timeLabelOrAllDay(), style = MaterialTheme.typography.bodySmall, color = MapsColors.Blue)            }
+                Text(e.timeLabelOrAllDay(), style = MaterialTheme.typography.bodySmall, color = MapsColors.Blue)
+                AddToCalendarButton(e)
+            }
         }
     }
 }

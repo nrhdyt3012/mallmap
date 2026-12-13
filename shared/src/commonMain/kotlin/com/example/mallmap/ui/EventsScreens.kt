@@ -198,6 +198,7 @@ private fun EventCard(e: Event, date: CalDate, palette: EventPalette, onVenue: (
                     if (e.description.isNotBlank()) Text(
                         e.description, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
+                    AddToCalendarButton(e)
                 }
             }
         }

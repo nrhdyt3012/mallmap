@@ -11,7 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.example.mallmap.ui.AdminDashboardScreen
 import com.example.mallmap.ui.AdminEventsScreen
+import com.example.mallmap.ui.AccountFooter
 import com.example.mallmap.ui.AdminLoginScreen
+import com.example.mallmap.ui.AdminUsersScreen
 import com.example.mallmap.ui.AdminSiteFormScreen
 import com.example.mallmap.ui.AdminSitesScreen
 import com.example.mallmap.ui.AdminVenuesScreen
@@ -34,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -56,6 +59,7 @@ sealed class Screen {
     data class VideotronOf(val videotronId: Int) : Screen() // buka langsung satu videotron
     data object AdminLogin : Screen()
     data object Admin : Screen()
+    data object AdminUsers : Screen()
     data object AdminSites : Screen()
     data class AdminSiteForm(val siteId: Int) : Screen() // siteId 0 = tempat baru
     data object AdminVenues : Screen()
@@ -70,7 +74,6 @@ fun App() {
     MapsTheme {
         Surface(Modifier.fillMaxSize()) {
             val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
-            var loggedIn by remember { mutableStateOf(false) }
             fun push(s: Screen) { stack.add(s) }
             fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
 
@@ -82,7 +85,7 @@ fun App() {
                 scope.launch { drawer.close() }
             }
             val menu = listOf("Peta" to Screen.Home, "Event" to Screen.AllEvents, "Videotron" to Screen.Videotrons) +
-                    if (loggedIn) listOf("Admin" to Screen.Admin) else emptyList()
+                    if (Repo.canManage) listOf("Kelola" to Screen.Admin) else emptyList()
             val openMenu: (() -> Unit)? = if (stack.size == 1 && stack.last() != Screen.AdminLogin) {
                 { scope.launch { drawer.open() } }
             } else null
@@ -106,9 +109,10 @@ fun App() {
                         menu.forEach { (label, screen) ->
                             NavigationDrawerItem(label = { Text(label) }, selected = stack.first() == screen, onClick = { open(screen) })
                         }
-                        if (!loggedIn) NavigationDrawerItem(
-                            label = { Text("Masuk sebagai admin") }, selected = false,
-                            onClick = { push(Screen.AdminLogin); scope.launch { drawer.close() } },
+                        Spacer(Modifier.weight(1f))
+                        AccountFooter(
+                            onLogin = { push(Screen.AdminLogin); scope.launch { drawer.close() } },
+                            onLogout = { Repo.logout(); open(Screen.Home) },
                         )
                     }
                 },
@@ -143,9 +147,8 @@ fun App() {
                                     onMap = { Repo.venue(s.venueId)?.let { v -> push(Screen.MapScr(Repo.siteOfFloor(v.floorId).id, v.id)) } },
                                 )
                                 Screen.AdminLogin -> AdminLoginScreen(onBack = ::back) {
-                                    loggedIn = true
                                     stack.removeAt(stack.lastIndex)
-                                    push(Screen.Admin)
+                                    if (Repo.canManage) push(Screen.Admin)
                                 }
                                 Screen.Admin -> AdminDashboardScreen(
                                     onBack = ::back,
@@ -153,7 +156,7 @@ fun App() {
                                     onVenues = { push(Screen.AdminVenues) },
                                     onEvents = { push(Screen.AdminEvents) },
                                     onVideotron = { push(Screen.AdminVideotron) },
-                                    onLogout = { Repo.logout(); loggedIn = false; stack.clear(); push(Screen.Home) },
+                                    onUsers = { push(Screen.AdminUsers) },
                                 )
                                 Screen.AdminSites -> AdminSitesScreen(::back) { push(Screen.AdminSiteForm(it)) }
                                 is Screen.AdminSiteForm -> AdminSiteFormScreen(s.siteId, onBack = ::back, onDone = ::back)
@@ -161,6 +164,7 @@ fun App() {
                                 is Screen.AdminVenueForm -> AdminVenueFormScreen(s.venueId, s.siteId, onBack = ::back, onDone = ::back)
                                 Screen.AdminEvents -> AdminEventsScreen(::back)
                                 Screen.AdminVideotron -> AdminVideotronScreen(::back)
+                                Screen.AdminUsers -> AdminUsersScreen(::back)
                             }
                         }
                         // Status muat data, supaya gagal koneksi tidak terlihat seperti data kosong.

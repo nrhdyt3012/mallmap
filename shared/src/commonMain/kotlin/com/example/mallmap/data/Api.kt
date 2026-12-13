@@ -87,15 +87,18 @@ object Api {
         request(HttpMethod.Delete, path)
     }
 
-    suspend fun login(email: String, password: String) {
-        val res = request(HttpMethod.Post, "/login") {
-            contentType(ContentType.Application.Json)
-            setBody(LoginReq(email, password))
-        }
-        token = res.body<LoginResp>().token
+    suspend fun login(email: String, password: String): LoginResp = session("/login", LoginReq(email, password))
+
+    private suspend inline fun <reified B> session(path: String, body: B): LoginResp {
+        val res: LoginResp = create(path, body)
+        token = res.token
+        return res
     }
 
-    fun logout() {
-        token = null
+    /** Lupakan token di aplikasi dan kembalikan nilainya supaya bisa dicabut di server. */
+    fun forgetToken(): String? = token.also { token = null }
+
+    suspend fun revoke(oldToken: String) {
+        request(HttpMethod.Post, "/logout") { bearerAuth(oldToken) }
     }
 }

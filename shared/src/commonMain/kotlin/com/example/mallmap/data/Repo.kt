@@ -10,7 +10,10 @@ object Repo {
 
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
-    var isAdmin by mutableStateOf(false)
+    /** Akun yang sedang masuk, atau null untuk pengunjung tanpa akun. */
+    var user by mutableStateOf<User?>(null)
+    val canManage: Boolean get() = user?.role == "admin" || user?.role == "superadmin"
+    val users = mutableStateListOf<User>()
 
     val sites = mutableStateListOf<Site>()
     val floors = mutableStateListOf<Floor>()
@@ -46,17 +49,45 @@ object Repo {
     /** Panggil sekali saat aplikasi mulai, dan untuk tombol "Coba lagi". */
     fun load() = launchApi { fetch() }
 
-    // ---- Login admin ----
-    fun login(email: String, password: String, onDone: (Boolean) -> Unit = {}) {
+    // ---- Akun ----
+    /** [onDone] menerima null bila berhasil, atau pesan kesalahan. */
+    fun login(email: String, password: String, onDone: (String?) -> Unit) = auth(onDone) { Api.login(email, password) }
+
+    private fun auth(onDone: (String?) -> Unit, request: suspend () -> LoginResp) {
         scope.launch {
             loading = true; error = null
-            val ok = try { Api.login(email, password); true }
-            catch (e: Exception) { error = e.message ?: "Login gagal"; false }
-            isAdmin = ok; loading = false
-            onDone(ok)
+            val message = try {
+                val r = request()
+                user = User(r.id, r.name, r.email, r.gender, r.role)
+                null
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { e.message ?: "Gagal terhubung ke server" }
+            loading = false
+            onDone(message)
         }
     }
-    fun logout() { Api.logout(); isAdmin = false }
+
+    fun logout() {
+        val old = Api.forgetToken()
+        user = null
+        users.clear()
+        if (old != null) scope.launch {
+            // gagal mencabut token di server tidak menghalangi logout di aplikasi
+            try { Api.revoke(old) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+        }
+    }
+
+    fun loadUsers() = launchApi { users.setAll(Api.get<List<User>>("/admin/users")) }
+    fun saveUser(u: UserReq) = launchApi {
+        if (u.id == 0) Api.push(HttpMethod.Post, "/admin/users", u)
+        else Api.push(HttpMethod.Put, "/admin/users/${u.id}", u)
+        users.setAll(Api.get<List<User>>("/admin/users"))
+        if (u.id == user?.id) user = user?.copy(name = u.name, email = u.email, gender = u.gender)
+    }
+    fun deleteUser(id: Int) = launchApi {
+        Api.delete("/admin/users/$id")
+        users.setAll(Api.get<List<User>>("/admin/users"))
+    }
 
     // ---- Query (disalin dari Repo.kt lama, tanpa perubahan) ----
     fun floorsOf(siteId: Int) = floors.filter { it.siteId == siteId }.sortedBy { floorOrder(it) }

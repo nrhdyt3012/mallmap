@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mallmap.data.tileLayerJs
 import com.example.mallmap.data.today
 import com.example.mallmap.data.isoDate
 import com.example.mallmap.data.daysLabel
@@ -41,7 +42,7 @@ private fun mapHtml(): String {
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
 var SITES=[$sites];
 var map=L.map('m').setView([-7.285,112.737],13),me,ring,pos;
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+${tileLayerJs()}
 SITES.forEach(function(p){L.marker([p[1],p[2]]).addTo(map).bindTooltip(p[3],{permanent:true}).on('click',function(){pickSite(p)})});
 var pin,line,seq=0,N='https://nominatim.openstreetmap.org/',P='https://photon.komoot.io/api/',cur=[],sn=0,tm;
 var sg=document.getElementById('sg'),qi=document.getElementById('q');

@@ -97,9 +97,8 @@ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
         submitted = true
         loginError = null
         if (validateEmail(email) != null || validatePassword(pass) != null) return
-        Repo.login(email.trim(), pass) { ok ->
-            if (ok) onSuccess()
-            else loginError = Repo.error ?: "Email atau kata sandi salah"
+        Repo.login(email.trim(), pass) { message ->
+            if (message == null) onSuccess() else loginError = message
         }
     }
 
@@ -118,9 +117,9 @@ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
             ) {
                 Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     GlyphBadge(Glyph.Pin, Color.White, MapsColors.Blue, size = 64)
-                    Text("Masuk Admin", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Masuk", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "Kelola tempat, venue, event, dan jadwal videotron",
+                        "Khusus admin dan superadmin",
                         style = MaterialTheme.typography.bodyMedium, color = MapsColors.Muted,
                     )
                     Spacer(Modifier.height(4.dp))
@@ -184,9 +183,9 @@ fun AdminLoginScreen(onBack: () -> Unit, onSuccess: () -> Unit) {
 @Composable
 fun AdminDashboardScreen(
     onBack: () -> Unit, onSites: () -> Unit, onVenues: () -> Unit, onEvents: () -> Unit,
-    onVideotron: () -> Unit, onLogout: () -> Unit,
+    onVideotron: () -> Unit, onUsers: () -> Unit,
 ) {
-    AppScaffold("Dashboard Admin", onBack) { pad ->
+    AppScaffold("Dashboard", onBack) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -196,7 +195,7 @@ fun AdminDashboardScreen(
                     .background(Brush.horizontalGradient(listOf(MapsColors.Blue, MapsColors.BlueDark))).padding(20.dp),
             ) {
                 Column {
-                    Text("Halo, Admin", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Halo, ${Repo.user?.name ?: "Admin"}", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("Ringkasan data Interactive Mapping", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -223,7 +222,9 @@ fun AdminDashboardScreen(
                 Glyph.Tv, Color(0xFF8430CE), Color(0xFFF3E8FD), "Kelola Jadwal Tayang Videotron",
                 "${Repo.videotrons.size} videotron, ${Repo.videotrons.sumOf { Repo.blocksOf(it.id).size }} blok tayang", onVideotron,
             )
-            AdminMenuCard(Glyph.Logout, MapsColors.Red, MapsColors.RedLight, "Keluar", "Akhiri sesi admin", onLogout)
+            if (Repo.user?.role == "superadmin") AdminMenuCard(
+                Glyph.Lock, MapsColors.Blue, MapsColors.BlueLight, "Kelola Pengguna", "Akun admin dan superadmin", onUsers,
+            )
         }
     }
 }
@@ -277,7 +278,7 @@ function g(i){return document.getElementById(i)}
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
 var map=L.map('m').setView([$lat,$lng],$zoom),pin,me,pos=null,seq=0,tm=null,
 N='https://nominatim.openstreetmap.org/',PH='https://photon.komoot.io/api/',SBY=[-7.2575,112.7521];
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap'}).addTo(map);
+${tileLayerJs()}
 function say(t){var s=g('s');s.textContent=t;s.style.display=t?'block':'none'}
 function setPin(a,b){if(pin)pin.setLatLng([a,b]);else pin=L.marker([a,b]).addTo(map)}
 function dot(){if(!pos)return;if(me)me.setLatLng(pos);else me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
