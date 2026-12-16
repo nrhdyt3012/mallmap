@@ -38,13 +38,13 @@ String, val address: String, val lat: Double, val lng: Double)
 )
 @Serializable data class AdContent(val id: Int, val title: String, val
 advertiser: String, val durationSec: Int, val videoUrl: String = "", val
-                                   isImage: Boolean = false)
+                                   isImage: Boolean = false,
+    val startDate: String = "", val endDate: String = "", // masa kontrak; kosong = tanpa batas
+)
 @Serializable data class AdSchedule(
     val id: Int, val videotronId: Int, val adContentId: Int,
     val startAt: String, val endAt: String, val playOrder: Int,
     val days: String = "1234567",
-    val startDate: String = "", val endDate: String = "", // kosong = tanpa batas
-    val dailyTarget: Int = 0, // 0 = tanpa target
 )
 // ---- Khusus komunikasi dengan API ----
 @Serializable data class Snapshot( // jawaban GET /api/data
@@ -67,9 +67,7 @@ advertiser: String, val durationSec: Int, val videoUrl: String = "", val
 @Serializable data class UserReq(
     val id: Int, val name: String, val gender: String, val role: String, val email: String, val password: String = "",
 )
-@Serializable data class BlockItem(
-    val adContentId: Int, val startDate: String = "", val endDate: String = "", val dailyTarget: Int = 0,
-)
+@Serializable data class BlockItem(val adContentId: Int)
 @Serializable data class BlockReq(val videotronId: Int, val startAt: String, val endAt: String,
                                   val days: String, val items: List<BlockItem>, val oldIds: List<Int>)
 @Serializable data class CopyReq(val fromVideotronId: Int, val toVideotronId: Int)

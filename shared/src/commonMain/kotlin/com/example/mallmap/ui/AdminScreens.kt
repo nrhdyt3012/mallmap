@@ -223,7 +223,7 @@ fun AdminDashboardScreen(
                 "${Repo.videotrons.size} videotron, ${Repo.videotrons.sumOf { Repo.blocksOf(it.id).size }} blok tayang", onVideotron,
             )
             if (Repo.user?.role == "superadmin") AdminMenuCard(
-                Glyph.Lock, MapsColors.Blue, MapsColors.BlueLight, "Kelola Pengguna", "Akun admin dan superadmin", onUsers,
+                Glyph.Lock, MapsColors.Blue, MapsColors.BlueLight, "Kelola Pengguna", "Akun admin dan kata sandi", onUsers,
             )
         }
     }
@@ -261,8 +261,7 @@ private fun AdminMenuCard(glyph: Glyph, tint: Color, container: Color, title: St
  */
 private fun pickerHtml(lat: Double, lng: Double, zoom: Int, hasMarker: Boolean): String =
     """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+${mapEngineHead()}
 <style>html,body,#m{height:100%;margin:0}
 #f{position:absolute;z-index:999;top:10px;left:10px;right:10px;font:14px sans-serif}
 #q{box-sizing:border-box;width:100%;padding:10px 12px;border:1px solid #999;border-radius:8px;font:14px sans-serif}
@@ -276,19 +275,19 @@ private fun pickerHtml(lat: Double, lng: Double, zoom: Int, hasMarker: Boolean):
 <script>
 function g(i){return document.getElementById(i)}
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
-var map=L.map('m').setView([$lat,$lng],$zoom),pin,me,pos=null,seq=0,tm=null,
+${mapEngineJs()}
+var pin,me,pos=null,seq=0,tm=null,
 N='https://nominatim.openstreetmap.org/',PH='https://photon.komoot.io/api/',SBY=[-7.2575,112.7521];
-${tileLayerJs()}
 function say(t){var s=g('s');s.textContent=t;s.style.display=t?'block':'none'}
-function setPin(a,b){if(pin)pin.setLatLng([a,b]);else pin=L.marker([a,b]).addTo(map)}
-function dot(){if(!pos)return;if(me)me.setLatLng(pos);else me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
+function setPin(a,b){if(pin)pin.set(a,b);else pin=mkMarker(a,b)}
+function dot(){if(!pos)return;if(me)me.set(pos[0],pos[1]);else me=mkMe(pos[0],pos[1])}
 function ref(){return pos||SBY}
 function km(a,b,c,d){var r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)*Math.sin(y/2);return 12742*Math.asin(Math.sqrt(h))}
-function choose(a,b,name,addr){setPin(a,b);map.setView([a,b],17);g('r').style.display='none';
+function choose(a,b,name,addr){setPin(a,b);viewTo(a,b,17);g('r').style.display='none';
 send('pick:'+a+'|'+b+'|'+name.split('|').join(' ')+'|'+addr.split('|').join(' '))}
 function place(d){if(!d||!d.lat)return;choose(+d.lat,+d.lon,d.name||d.display_name.split(',')[0],d.display_name)}
 function pickAt(a,b){setPin(a,b);fetch(N+'reverse?format=jsonv2&lat='+a+'&lon='+b).then(function(r){return r.json()}).then(place).catch(function(){send('pick:'+a+'|'+b+'||')})}
-map.on('click',function(e){g('r').style.display='none';pickAt(e.latlng.lat,e.latlng.lng)});
+function mapClick(a,b){g('r').style.display='none';pickAt(a,b)}
 function label(p){return [p.street&&(p.street+(p.housenumber?' '+p.housenumber:'')),p.district,p.locality,p.city,p.state].filter(Boolean).join(', ')}
 function search(){var v=g('q').value.trim(),r=g('r');if(v.length<2){r.style.display='none';return}
 var n=++seq,c=ref();
@@ -303,10 +302,11 @@ e.onclick=function(){g('q').value=o.n;choose(o.a,o.b,o.n,[o.n,o.s].filter(Boolea
 g('q').oninput=function(){clearTimeout(tm);tm=setTimeout(search,300)};
 g('q').onkeydown=function(e){if(e.key==='Enter'){var f=g('r').firstChild;if(f&&f.onclick)f.onclick()}};
 function locate(){if(!navigator.geolocation)return say('Lokasi tidak didukung perangkat ini');say('Mencari lokasi...');
-navigator.geolocation.getCurrentPosition(function(x){say('');pos=[x.coords.latitude,x.coords.longitude];dot();map.setView(pos,17);pickAt(pos[0],pos[1])},
+navigator.geolocation.getCurrentPosition(function(x){say('');pos=[x.coords.latitude,x.coords.longitude];dot();viewTo(pos[0],pos[1],17);pickAt(pos[0],pos[1])},
 function(){say('Lokasi tidak tersedia. Izinkan akses lokasi.')},{enableHighAccuracy:true,timeout:15000})}
-if(navigator.geolocation)navigator.geolocation.getCurrentPosition(function(x){pos=[x.coords.latitude,x.coords.longitude];dot()},function(){},{timeout:8000});
-${if (hasMarker) "setPin($lat,$lng);" else ""}
+function start(){createMap([$lat,$lng],$zoom);onClickMap(mapClick);${if (hasMarker) "setPin($lat,$lng);" else ""}
+if(navigator.geolocation)navigator.geolocation.getCurrentPosition(function(x){pos=[x.coords.latitude,x.coords.longitude];dot()},function(){},{timeout:8000});}
+bootMap(start);
 </script>"""
 
 @Composable
@@ -381,7 +381,10 @@ fun AdminSiteFormScreen(siteId: Int, onBack: () -> Unit, onDone: () -> Unit) {
 
 // ======================= Jadwal tayang videotron =======================
 @Composable
-internal fun AdFormDialog(initial: AdContent, onDismiss: () -> Unit, onSave: (AdContent) -> Unit) {
+internal fun AdFormDialog(initial: AdContent, serverError: String?, onDismiss: () -> Unit, onSave: (AdContent) -> Unit) {
+    var startDate by remember { mutableStateOf(initial.startDate) }
+    var endDate by remember { mutableStateOf(initial.endDate) }
+    var pickingDates by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf(initial.title) }
     var advertiser by remember { mutableStateOf(initial.advertiser) }
     var url by remember { mutableStateOf(initial.videoUrl) }
@@ -389,12 +392,12 @@ internal fun AdFormDialog(initial: AdContent, onDismiss: () -> Unit, onSave: (Ad
     var image by remember { mutableStateOf(initial.isImage) }
     var error by remember { mutableStateOf<String?>(null) }
     val kind = mediaKindOf(url, image)
-    FormDialog(if (initial.id == 0) "Tambah Konten" else "Ubah Konten", error, onDismiss, onSave = {
+    FormDialog(if (initial.id == 0) "Tambah Konten" else "Ubah Konten", error ?: serverError, onDismiss, onSave = {
         val d = duration.toIntOrNull()
         when {
             title.isBlank() || !url.trim().startsWith("https://") -> error = "Isi judul dan link https"
             d == null || d < 1 || d > MAX_PLAY_SECONDS -> error = "Durasi harus 1 sampai $MAX_PLAY_SECONDS detik"
-            else -> onSave(initial.copy(title = title.trim(), advertiser = advertiser.trim(), videoUrl = url.trim(), durationSec = d, isImage = image))
+            else -> onSave(initial.copy(title = title.trim(), advertiser = advertiser.trim(), videoUrl = url.trim(), durationSec = d, isImage = image, startDate = startDate, endDate = endDate))
         }
     }) {
         OutlinedTextField(title, { title = it }, label = { Text("Judul") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -415,5 +418,27 @@ internal fun AdFormDialog(initial: AdContent, onDismiss: () -> Unit, onSave: (Ad
                 Text(if (kind == MediaKind.IMAGE) "Foto ditampilkan selama ini" else "Diputar sampai selesai, paling lama sebanyak ini (maks. $MAX_PLAY_SECONDS)")
             },
         )
+        PickerField(
+            label = "Masa kontrak (opsional)",
+            value = if (startDate.isBlank() && endDate.isBlank()) "" else contractLabel(startDate, endDate),
+            placeholder = "Tanpa batas tanggal",
+            onClick = { pickingDates = true },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (startDate.isNotBlank() || endDate.isNotBlank()) TextButton(onClick = { startDate = ""; endDate = "" }) {
+            Text("Hapus batas tanggal")
+        }
+    }
+
+    if (pickingDates) {
+        val now = today()
+        val from = parseIsoDate(startDate) ?: now
+        DateRangeDialog(
+            initialStart = from,
+            initialEnd = parseIsoDate(endDate) ?: from,
+            todayDate = now,
+            title = "Pilih masa kontrak",
+            onDismiss = { pickingDates = false },
+        ) { s, e -> startDate = isoDate(s); endDate = isoDate(e); pickingDates = false }
     }
 }

@@ -135,7 +135,7 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                                 )
                             }
                             val edit = { form = UserReq(u.id, u.name, u.gender, u.role, u.email) }
-                            if (self) TextButton(onClick = edit) { Text("Ubah") }
+                            if (self) TextButton(onClick = edit) { Text("Ubah / sandi") }
                             else EditDeleteMenu("Ubah pengguna", "Hapus pengguna", edit, { toDelete = u })
                         }
                     }
@@ -158,7 +158,8 @@ fun AdminUsersScreen(onBack: () -> Unit) {
 private fun UserFormDialog(initial: UserReq, onDismiss: () -> Unit, onSave: (UserReq) -> Unit) {
     var name by remember { mutableStateOf(initial.name) }
     var gender by remember { mutableStateOf(initial.gender) }
-    var role by remember { mutableStateOf(initial.role) }
+    // hanya ada satu superadmin (akun sendiri); akun lain selalu admin
+    val role = if (initial.id != 0 && initial.id == Repo.user?.id) "superadmin" else "admin"
     var email by remember { mutableStateOf(initial.email) }
     var pass by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -168,14 +169,13 @@ private fun UserFormDialog(initial: UserReq, onDismiss: () -> Unit, onSave: (Use
         error = when {
             name.isBlank() -> "Nama wajib diisi"
             gender.isEmpty() -> "Pilih jenis kelamin"
-            ROLES.none { it.first == role } -> "Pilih role"
             else -> validateEmail(email) ?: if (isNew || pass.isNotEmpty()) validatePassword(pass) else null
         }
         if (error == null) onSave(initial.copy(name = name.trim(), gender = gender, role = role, email = email.trim(), password = pass))
     }) {
         OutlinedTextField(name, { name = it }, label = { Text("Nama") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Choices("Jenis kelamin", GENDERS, gender) { gender = it }
-        Choices("Role", ROLES, role, enabled = initial.id != Repo.user?.id) { role = it }
+        Text("Role: ${roleLabel(role)}", style = MaterialTheme.typography.labelLarge, color = MapsColors.Blue)
         OutlinedTextField(email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(
             pass, { pass = it }, label = { Text(if (isNew) "Kata sandi" else "Kata sandi baru (opsional)") },

@@ -173,9 +173,20 @@ object Repo {
     }
     fun deleteVideotron(id: Int) = mutate { Api.delete("/admin/videotrons/$id") }
 
-    fun saveAd(a: AdContent) = mutate {
-        if (a.id == 0 || adContents.none { it.id == a.id }) Api.push(HttpMethod.Post, "/admin/ad-contents", a)
-        else Api.push(HttpMethod.Put, "/admin/ad-contents/${a.id}", a)
+    /** [onDone] menerima null bila tersimpan, atau pesan penolakan dari server. */
+    fun saveAd(a: AdContent, onDone: (String?) -> Unit) {
+        scope.launch {
+            loading = true; error = null
+            val message = try {
+                if (a.id == 0 || adContents.none { it.id == a.id }) Api.push(HttpMethod.Post, "/admin/ad-contents", a)
+                else Api.push(HttpMethod.Put, "/admin/ad-contents/${a.id}", a)
+                fetch()
+                null
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { e.message ?: "Gagal terhubung ke server" }
+            loading = false
+            onDone(message)
+        }
     }
     fun deleteAd(id: Int) = mutate { Api.delete("/admin/ad-contents/$id") }
 }

@@ -16,7 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.mallmap.data.tileLayerJs
+import com.example.mallmap.data.mapEngineHead
+import com.example.mallmap.data.mapEngineJs
 import com.example.mallmap.data.today
 import com.example.mallmap.data.isoDate
 import com.example.mallmap.data.daysLabel
@@ -53,36 +54,34 @@ private fun mapHtml(): String {
     val positionJs = MapState.position?.let { "[$it]" } ?: "null"
     val sites = Repo.sites.joinToString(",") { "[${it.id},${it.lat},${it.lng},${js(it.name)},${js(it.address)}]" }
     return """<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+${mapEngineHead()}
 <style>html,body,#m{height:100%;margin:0}#f{position:absolute;z-index:999;top:10px;left:50px;display:flex;gap:4px}#f input,#f button{position:static;padding:8px}#sg{position:absolute;z-index:1000;top:52px;left:50px;right:10px;max-width:420px;background:#fff;color:#111;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.3);display:none;overflow:hidden;font:14px sans-serif}.i{padding:10px 12px;border-bottom:1px solid #eee;cursor:pointer}.i b{display:block}.i small{color:#5f6368}button,#s{position:absolute;z-index:999;right:10px;padding:10px;background:#fff;color:#111;border:1px solid #999;border-radius:8px}button{bottom:28px}#s{top:56px;display:none}</style>
 <div id="m"></div><form id="f" onsubmit="find();return false"><input id="q" placeholder="Cari tempat" autocomplete="off"><button>Cari</button></form><div id="sg"></div><div id="s"></div><button onclick="locate()">Lokasi saya</button>
 <script>
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
 var SITES=[$sites];
 var VIEW=$viewJs,POS=$positionJs,SEL=$selectedJs,SELPIN=$selectedPin;
-var map=L.map('m').setView(VIEW?[VIEW[0],VIEW[1]]:[-7.285,112.737],VIEW?VIEW[2]:13),me,ring,pos;
-${tileLayerJs()}
-SITES.forEach(function(p){L.marker([p[1],p[2]]).addTo(map).bindTooltip(p[3],{permanent:true}).on('click',function(){pickSite(p)})});
+${mapEngineJs()}
+var me,pos;
 var pin,line,seq=0,N='https://nominatim.openstreetmap.org/',P='https://photon.komoot.io/api/',cur=[],sn=0,tm;
 var sg=document.getElementById('sg'),qi=document.getElementById('q');
 function clean(s){return String(s||'').split('|').join(' ')}
 function route(a,b){var n=++seq;if(line){line.remove();line=null}
 if(!pos){send('route:nopos');return}
 send('route:loading');
-fetch('https://router.project-osrm.org/route/v1/driving/'+pos[1]+','+pos[0]+';'+b+','+a+'?overview=full&geometries=geojson').then(function(r){return r.json()}).then(function(d){if(n!=seq)return;var r=d.routes[0];send('route:'+(r.distance/1000).toFixed(1)+'|'+Math.ceil(r.duration/60));line=L.geoJSON(r.geometry).addTo(map)}).catch(function(){if(n==seq)send('route:none')})}
+fetch('https://router.project-osrm.org/route/v1/driving/'+pos[1]+','+pos[0]+';'+b+','+a+'?overview=full&geometries=geojson').then(function(r){return r.json()}).then(function(d){if(n!=seq)return;var r=d.routes[0];send('route:'+(r.distance/1000).toFixed(1)+'|'+Math.ceil(r.duration/60));line=mkLine(r.geometry.coordinates)}).catch(function(){if(n==seq)send('route:none')})}
 function pickSite(p){if(pin){pin.remove();pin=null}send('site:'+p[0]);route(p[1],p[2])}
-function go(a,b,name,addr,extra){if(pin)pin.remove();pin=L.marker([a,b]).addTo(map);map.setView([a,b],17);say('');
+function go(a,b,name,addr,extra){if(pin)pin.remove();pin=mkMarker(a,b);viewTo(a,b,17);say('');
 send('place:'+a+'|'+b+'|'+clean(name)+'|'+clean(addr)+'|'+clean(extra));route(a,b)}
 function place(d){if(!d.lat)return say('Tempat tidak ditemukan');var t=d.extratags||{},name=(d.name||d.display_name.split(',')[0]);
 go(+d.lat,+d.lon,name,d.display_name,[t.opening_hours&&'Jam buka: '+t.opening_hours,t.phone,t.website].filter(Boolean).map(clean).join(' \u00B7 '))}
 function find(){if(cur.length){var c=cur[0];sg.style.display='none';c.pick();return}
 fetch(N+'search?format=jsonv2&extratags=1&limit=1&viewbox=112.6,-7.18,112.85,-7.36&q='+encodeURIComponent(qi.value)).then(function(r){return r.json()}).then(function(d){place(d[0]||{})}).catch(function(){say('Pencarian gagal')})}
-map.on('click',function(e){sg.style.display='none';fetch(N+'reverse?format=jsonv2&extratags=1&lat='+e.latlng.lat+'&lon='+e.latlng.lng).then(function(r){return r.json()}).then(place).catch(function(){say('Gagal memuat info')})});
+function mapClick(la,lo){sg.style.display='none';fetch(N+'reverse?format=jsonv2&extratags=1&lat='+la+'&lon='+lo).then(function(r){return r.json()}).then(place).catch(function(){say('Gagal memuat info')})}
 function say(t){var s=document.getElementById('s');s.textContent=t;s.style.display=t?'block':'none'}
 /* Saran pencarian real-time. Urutan: 1) kecocokan kata kunci (awal nama, awal kata, mengandung), 2) jarak terdekat. */
 function hav(a,b,c,d){var R=6371,x=(c-a)*Math.PI/180,y=(d-b)*Math.PI/180,h=Math.sin(x/2)*Math.sin(x/2)+Math.cos(a*Math.PI/180)*Math.cos(c*Math.PI/180)*Math.sin(y/2)*Math.sin(y/2);return 2*R*Math.asin(Math.sqrt(h))}
-function ref(){return pos||[map.getCenter().lat,map.getCenter().lng]}
+function ref(){return pos||center()}
 function tier(name,v){var n=name.toLowerCase();if(n.indexOf(v)==0)return 0;if(n.indexOf(' '+v)>=0)return 1;if(n.indexOf(v)>=0)return 2;return 3}
 function sortS(l){return l.sort(function(a,b){return a.t-b.t||a.km-b.km})}
 function render(list){cur=list;sg.textContent='';if(!list.length){sg.style.display='none';return}
@@ -90,7 +89,7 @@ list.forEach(function(it){var d=document.createElement('div');d.className='i';va
 s.textContent=(it.local?'Terdaftar \u00B7 ':'')+it.sub+' \u00B7 '+it.km.toFixed(1)+' km';d.appendChild(b);d.appendChild(s);
 d.onclick=function(){sg.style.display='none';qi.value=it.name;it.pick()};sg.appendChild(d)});sg.style.display='block'}
 function suggest(v){var n=++sn,lv=v.toLowerCase(),o=ref();
-var loc=SITES.filter(function(p){return p[3].toLowerCase().indexOf(lv)>=0}).map(function(p){return{name:p[3],sub:p[4],km:hav(o[0],o[1],p[1],p[2]),t:tier(p[3],lv),local:1,pick:function(){pickSite(p);map.setView([p[1],p[2]],17)}}});
+var loc=SITES.filter(function(p){return p[3].toLowerCase().indexOf(lv)>=0}).map(function(p){return{name:p[3],sub:p[4],km:hav(o[0],o[1],p[1],p[2]),t:tier(p[3],lv),local:1,pick:function(){pickSite(p);viewTo(p[1],p[2],17)}}});
 render(sortS(loc));
 fetch(P+'?limit=8&lang=default&lat='+o[0]+'&lon='+o[1]+'&q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(d){if(n!=sn)return;
 var ex=(d.features||[]).map(function(f){var c=f.geometry.coordinates,p=f.properties||{},name=p.name||p.street||'';if(!name)return null;
@@ -99,20 +98,23 @@ return{name:name,sub:sub,km:hav(o[0],o[1],c[1],c[0]),t:tier(name,lv),pick:functi
 render(sortS(loc.concat(ex)).slice(0,8))}).catch(function(){})}
 qi.addEventListener('input',function(){clearTimeout(tm);var v=qi.value.trim();if(v.length<2){cur=[];sg.style.display='none';return}tm=setTimeout(function(){suggest(v)},250)});
 var want=SEL,wid=null;
-function showMe(acc){if(!me){ring=L.circle(pos,{radius:acc,weight:1}).addTo(map);me=L.circleMarker(pos,{radius:8,color:'#fff',fillColor:'#1a73e8',fillOpacity:1}).addTo(map)}
-me.setLatLng(pos);ring.setLatLng(pos).setRadius(acc)}
+function showMe(acc){if(me)me.set(pos[0],pos[1],acc);else me=mkMe(pos[0],pos[1],acc)}
 function drawWanted(){if(want){route(want[0],want[1]);want=null}}
 function watch(){if(!navigator.geolocation){say('Perangkat tidak mendukung lokasi');return}
 if(wid!==null)navigator.geolocation.clearWatch(wid);
 wid=navigator.geolocation.watchPosition(function(g){pos=[g.coords.latitude,g.coords.longitude];say('');showMe(g.coords.accuracy);
 send('pos:'+pos[0]+'|'+pos[1]+'|'+g.coords.accuracy);drawWanted()},
 function(e){say(e.code==1?'Izin lokasi ditolak. Ketuk Lokasi saya untuk meminta lagi.':'Lokasi tidak tersedia. Pastikan GPS menyala.')},{enableHighAccuracy:true})}
-map.on('moveend',function(){var c=map.getCenter();send('view:'+c.lat+'|'+c.lng+'|'+map.getZoom())});
+function start(){createMap(VIEW?[VIEW[0],VIEW[1]]:[-7.285,112.737],VIEW?VIEW[2]:13);
+SITES.forEach(function(p){mkMarker(p[1],p[2],p[3],function(){pickSite(p)})});
+onClickMap(mapClick);
+onIdle(function(){var c=center();send('view:'+c[0]+'|'+c[1]+'|'+zoom())});
 /* pulihkan pin, lokasi, dan rute yang terakhir dilihat */
-if(SEL&&SELPIN)pin=L.marker(SEL).addTo(map);
+if(SEL&&SELPIN)pin=mkMarker(SEL[0],SEL[1]);
 if(POS){pos=[POS[0],POS[1]];showMe(POS[2]);drawWanted()}
-watch();
-function locate(){if(pos)map.setView(pos,17);else{say('Menunggu sinyal lokasi...');watch()}}
+watch()}
+function locate(){if(pos)viewTo(pos[0],pos[1],17);else{say('Menunggu sinyal lokasi...');watch()}}
+bootMap(start);
 </script>"""
 }
 
@@ -188,7 +190,7 @@ private fun playerHtml(videotronId: Int): String {
         Repo.adContents.firstOrNull { it.id == s.adContentId }?.let { a ->
             val kind = mediaKindOf(a.videoUrl, a.isImage)
             val src = if (kind == MediaKind.YOUTUBE) youtubeId(a.videoUrl).orEmpty() else a.videoUrl
-            "[${js(src)},${js(kind.name)},${a.durationSec},${js(s.startAt)},${js(s.endAt)},${js(a.title)},${js(s.days)},${js(s.startDate)},${js(s.endDate)}]"
+            "[${js(src)},${js(kind.name)},${a.durationSec},${js(s.startAt)},${js(s.endAt)},${js(a.title)},${js(s.days)},${js(a.startDate)},${js(a.endDate)}]"
         }
     }.joinToString(",")
     val vt = Repo.videotrons.firstOrNull { it.id == videotronId }
@@ -197,18 +199,21 @@ private fun playerHtml(videotronId: Int): String {
     return """<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font:14px sans-serif;overflow:hidden}
-body{display:flex;flex-direction:column}
-#st{flex:1;min-height:0;position:relative;display:flex;align-items:center;justify-content:center;text-align:center}
+#st{position:absolute;top:0;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;text-align:center}
 #st video,#st img,#st iframe{width:100%;height:100%;border:0;object-fit:contain}
 .au{font-size:18px;opacity:.9;padding:12px}.au i{display:block;font-size:56px;font-style:normal}
-#bar{display:flex;align-items:center;gap:6px;padding:4px 8px;background:#111}
+#bar{position:absolute;left:0;right:0;bottom:0;z-index:2;display:flex;align-items:center;gap:6px;padding:4px 8px;background:rgba(17,17,17,.85);transition:opacity .3s,visibility .3s}
+/* saat diam: kontrol dan kursor hilang; lapisan #catch menangkap gerakan di atas video YouTube */
+#catch{position:absolute;top:0;left:0;right:0;bottom:0;z-index:1;display:none}
+.hide{cursor:none}.hide #bar{opacity:0;visibility:hidden}.hide #catch{display:block}
 #bar button{background:#222;color:#fff;border:1px solid #444;border-radius:6px;padding:6px 10px;font-size:13px;min-width:38px}
 #t{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;opacity:.8;font-size:12px}
 </style>
 <div id="st"></div>
+<div id="catch"></div>
 <div id="bar"><button id="pp">&#10074;&#10074;</button><span id="t"></span><button id="sp">1x</button><button id="mu">Suara</button><button id="fs">&#9974;</button></div>
 <script>
-var L=[$items],i=0,rate=1,muted=true,userMute=null,playing=true,fsOn=false,el=null,yt=null,tok=0,timer=null,GRACE=$BLOCK_GRACE_SECONDS,OPEN=$openAt,CLOSE=$closeAt;
+var bad={},cur='',L=[$items],i=0,rate=1,muted=true,userMute=null,playing=true,fsOn=false,el=null,yt=null,tok=0,timer=null,GRACE=$BLOCK_GRACE_SECONDS,OPEN=$openAt,CLOSE=$closeAt;
 var RATES=[0.5,1,1.25,1.5,2];
 function g(x){return document.getElementById(x)}
 function send(t){if(window.Android)Android.send(t);else if(window.webkit&&webkit.messageHandlers.app)webkit.messageHandlers.app.postMessage(t);else parent.postMessage(t,'*')}
@@ -221,9 +226,11 @@ else if(yt){yc('setPlaybackRate',[rate]);yc(muted?'mute':'unMute');yc(playing?'p
 ui()}
 function advance(){clearTimeout(timer);tick()}
 function done(t,wait){setTimeout(function(){if(t===tok)advance()},wait||0)}
-function show(a){var t=++tok,st=g('st'),k=a[1];st.textContent='';el=null;yt=null;muted=userMute!==null?userMute:k!=='AUDIO';
+function show(a){cur=a[0];var t=++tok,st=g('st'),k=a[1];st.textContent='';el=null;yt=null;muted=userMute!==null?userMute:k!=='AUDIO';
 if(k==='YOUTUBE'){var f=document.createElement('iframe');f.allow='autoplay; encrypted-media; picture-in-picture';
-f.src='https://www.youtube-nocookie.com/embed/'+a[0]+'?autoplay=1&mute=1&playsinline=1&rel=0&fs=0&controls=1&enablejsapi=1';
+f.referrerPolicy='strict-origin-when-cross-origin';
+var org=(window.origin&&window.origin.indexOf('http')===0)?'&origin='+encodeURIComponent(window.origin):'';
+f.src='https://www.youtube.com/embed/'+a[0]+'?autoplay=1&mute=1&playsinline=1&rel=0&fs=0&controls=1&enablejsapi=1'+org;
 f.onload=function(){f.contentWindow.postMessage(JSON.stringify({event:'listening',id:1,channel:'widget'}),'*');
 yc('addEventListener',['onStateChange']);yc('addEventListener',['onError']);setTimeout(apply,900)};st.appendChild(f);yt=f}
 else if(k==='IMAGE'){var m=document.createElement('img');m.src=a[0];st.appendChild(m)}
@@ -234,7 +241,7 @@ v.onended=function(){done(t)};v.onerror=function(){done(t,3000)};st.appendChild(
 ui()}
 window.addEventListener('message',function(e){if(!yt||e.source!==yt.contentWindow)return;var d;try{d=JSON.parse(e.data)}catch(x){return}
 var ps=d.event==='onStateChange'?d.info:(d.event==='infoDelivery'&&d.info&&d.info.playerState!==undefined?d.info.playerState:null);
-if(ps===0)done(tok);else if(d.event==='onError')done(tok,3000)});
+if(ps===0)done(tok);else if(d.event==='onError'){bad[cur]=1;g('t').textContent='YouTube menolak video ini (kode '+d.info+'), dilewati';done(tok,3000)}});
 function akhir(e){return e==='23:59'?'24:00':e}
 function inRange(t,s,e){e=akhir(e);return s<e?t>=s&&t<e:t>=s||t<e}
 function dua(x){return (x<10?'0':'')+x}
@@ -245,7 +252,7 @@ return a[6].indexOf(String(d.getDay()||7))>=0&&(!a[7]||iso>=a[7])&&(!a[8]||iso<=
 function idle(msg){tok++;el=null;yt=null;g('st').textContent=msg;g('t').textContent='';timer=setTimeout(tick,5000)}
 function tick(){var n=new Date(),t=n.toTimeString().slice(0,5),ns=n.getHours()*3600+n.getMinutes()*60+n.getSeconds();
 if(OPEN&&CLOSE&&!inRange(t,OPEN,CLOSE)){idle('Layar di luar jam operasional');return}
-var on=L.filter(function(a){return aktif(a,n,t)});
+var on=L.filter(function(a){return !bad[a[0]]&&aktif(a,n,t)});
 if(!on.length){idle('Tidak ada iklan pada jam '+t);return}
 var a=on[i++%on.length];show(a);g('t').textContent=a[5];
 var end=akhir(a[4]),em=(+end.slice(0,2))*60+(+end.slice(3,5)),rem=((em*60-ns)%86400+86400)%86400;if(rem===0)rem=86400;
@@ -254,6 +261,13 @@ g('pp').onclick=function(){playing=!playing;apply()};
 g('sp').onclick=function(){rate=RATES[(RATES.indexOf(rate)+1)%RATES.length];apply()};
 g('mu').onclick=function(){muted=!muted;userMute=muted;apply()};
 g('fs').onclick=function(){fsOn=!fsOn;send('fs:'+(fsOn?1:0));g('fs').innerHTML=fsOn?'&#10006;':'&#9974;'};
+var hideTimer=null,overBar=false;
+function wake(){document.body.classList.remove('hide');clearTimeout(hideTimer);
+if(!overBar)hideTimer=setTimeout(function(){document.body.classList.add('hide')},3000)}
+['mousemove','mousedown','touchstart','keydown'].forEach(function(n){document.addEventListener(n,wake)});
+g('bar').onpointerenter=function(e){if(e.pointerType==='mouse'){overBar=true;wake()}};
+g('bar').onpointerleave=function(e){if(e.pointerType==='mouse'){overBar=false;wake()}};
+wake();
 tick()
 </script>"""
 }
@@ -419,7 +433,10 @@ private fun ScheduleBlockCard(b: ScheduleBlock) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // pengunjung tidak perlu melihat kontrak yang sudah berakhir
                 val todayIso = isoDate(today())
-                b.schedules.filter { contractStatus(it.startDate, it.endDate, todayIso) == null }.forEach { s ->
+                b.schedules.filter { s ->
+                    Repo.adContents.firstOrNull { it.id == s.adContentId }
+                        ?.let { contractStatus(it.startDate, it.endDate, todayIso) == null } ?: true
+                }.forEach { s ->
                     val ad = Repo.adContents.firstOrNull { it.id == s.adContentId }
                     if (ad == null) Text("-") else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val kind = mediaKindOf(ad.videoUrl, ad.isImage)

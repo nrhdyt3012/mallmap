@@ -57,12 +57,59 @@ fun AdminVideotronScreen(onBack: () -> Unit) {
     var blockToDelete by remember { mutableStateOf<ScheduleBlock?>(null) }
     var adForm by remember { mutableStateOf<AdContent?>(null) }
     var adToDelete by remember { mutableStateOf<AdContent?>(null) }
+    var adError by remember { mutableStateOf<String?>(null) }
 
     val vt = Repo.videotrons.firstOrNull { it.id == vtId }
     val newVideotron = { vtForm = Videotron(0, name = "", locationDesc = "", x = 950f, y = 230f) }
 
-    AppScaffold("Jadwal Tayang Videotron", onBack) { pad ->
+    AppScaffold("Videotron", onBack) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().background(MapsColors.Canvas)) {
+            TabRow(selectedTabIndex = tab, containerColor = Color.White, contentColor = MapsColors.Blue) {
+                listOf("Pustaka Konten", "Jadwal Videotron").forEachIndexed { i, label ->
+                    Tab(
+                        selected = tab == i, onClick = { tab = i },
+                        selectedContentColor = MapsColors.Blue, unselectedContentColor = MapsColors.Muted,
+                        text = { Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
+                    )
+                }
+            }
+            if (tab == 0) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                        item {
+                            Button(
+                                onClick = { adError = null; adForm = AdContent(0, "", "", DEFAULT_MAX_PLAY_SECONDS) },
+                                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                                colors = blueButtonColors(),
+                            ) { Text("+ Tambah video/foto") }
+                            Text(
+                                "Pustaka ini dipakai bersama oleh semua videotron.",
+                                style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
+                            )
+                        }
+                        items(Repo.adContents.toList(), key = { it.id }) { a ->
+                            WhiteCard {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(a.title, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "${a.advertiser.ifBlank { "-" }} \u00B7 ${mediaKindOf(a.videoUrl, a.isImage).label} \u00B7 ${a.durationLabel()}",
+                                            style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
+                                        )
+                                        Text(
+                                            contractLabel(a.startDate, a.endDate),
+                                            style = MaterialTheme.typography.bodySmall, color = MapsColors.Blue,
+                                        )
+                                    }
+                                    ContractPill(a)
+                                    EditDeleteMenu("Ubah konten", "Hapus konten", { adError = null; adForm = a }, { adToDelete = a })
+                                }
+                            }
+                        }
+                }
+            } else {
             // Kepala biru: pilih videotron dulu
             Column(Modifier.fillMaxWidth().background(HeaderBrush).padding(12.dp)) {
                 Row(
@@ -88,33 +135,23 @@ fun AdminVideotronScreen(onBack: () -> Unit) {
                 }
             }
 
-            if (vt == null) {
+                if (vt == null) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "Pilih videotron terlebih dahulu untuk mengatur jadwal tayang dan konten.",
+                        "Pilih videotron terlebih dahulu untuk mengatur jadwal tayangnya.",
                         color = MapsColors.Muted, textAlign = TextAlign.Center,
                     )
                     Button(onClick = { picking = true }, colors = blueButtonColors()) { Text("Pilih videotron") }
                     OutlinedButton(onClick = newVideotron) { Text("+ Tambah videotron", color = MapsColors.Blue) }
                 }
-            } else {
-                TabRow(selectedTabIndex = tab, containerColor = Color.White, contentColor = MapsColors.Blue) {
-                    listOf("Jadwal Tayang", "Pustaka Konten").forEachIndexed { i, label ->
-                        Tab(
-                            selected = tab == i, onClick = { tab = i },
-                            selectedContentColor = MapsColors.Blue, unselectedContentColor = MapsColors.Muted,
-                            text = { Text(label, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) },
-                        )
-                    }
-                }
-                LazyColumn(
+                } else {
+                    LazyColumn(
                     Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (tab == 0) {
                         item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
@@ -138,37 +175,7 @@ fun AdminVideotronScreen(onBack: () -> Unit) {
                         val blocks = Repo.blocksOf(vt.id)
                         if (blocks.isEmpty()) item { Text("Belum ada jadwal untuk videotron ini.", color = MapsColors.Muted) }
                         items(blocks) { b ->
-                            BlockCard(
-                                vt, b, blocks,
-                                onEdit = { blockForm = BlockEdit(b) },
-                                onDelete = { blockToDelete = b },
-                            )
-                        }
-                    } else {
-                        item {
-                            Button(
-                                onClick = { adForm = AdContent(0, "", "", DEFAULT_MAX_PLAY_SECONDS) },
-                                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-                                colors = blueButtonColors(),
-                            ) { Text("+ Tambah video/foto") }
-                            Text(
-                                "Pustaka ini dipakai bersama oleh semua videotron.",
-                                style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
-                            )
-                        }
-                        items(Repo.adContents.toList(), key = { it.id }) { a ->
-                            WhiteCard {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(a.title, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            "${a.advertiser.ifBlank { "-" }} \u00B7 ${mediaKindOf(a.videoUrl, a.isImage).label} \u00B7 ${a.durationLabel()}",
-                                            style = MaterialTheme.typography.bodySmall, color = MapsColors.Muted,
-                                        )
-                                    }
-                                    EditDeleteMenu("Ubah konten", "Hapus konten", { adForm = a }, { adToDelete = a })
-                                }
-                            }
+                            BlockCard(b, onEdit = { blockForm = BlockEdit(b) }, onDelete = { blockToDelete = b })
                         }
                     }
                 }
@@ -207,7 +214,13 @@ fun AdminVideotronScreen(onBack: () -> Unit) {
             onDismiss = { blockToDelete = null },
         ) { Repo.deleteBlock(b); blockToDelete = null }
     }
-    adForm?.let { AdFormDialog(it, onDismiss = { adForm = null }) { saved -> Repo.saveAd(saved); adForm = null } }
+    adForm?.let { initial ->
+        // form tetap terbuka bila server menolak (mis. video YouTube yang tidak boleh diputar di sini)
+        AdFormDialog(initial, adError, onDismiss = { adForm = null }) { saved ->
+            adError = null
+            Repo.saveAd(saved) { message -> if (message == null) adForm = null else adError = message }
+        }
+    }
     adToDelete?.let { a ->
         ConfirmDialog(
             "Hapus konten?", "${a.title} juga akan dihapus dari semua jadwal tayang.",

@@ -16,10 +16,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 actual fun HtmlView(html: String, modifier: Modifier, onMessage: (String) -> Unit) {
     val context = LocalContext.current
     // Jawaban untuk WebView ditahan sampai pengguna menjawab dialog izin Android.
-    val pending = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val pending = remember { mutableListOf<(Boolean) -> Unit>() }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        pending.value?.invoke(result.values.any { it }) // lokasi perkiraan saja sudah cukup
-        pending.value = null
+        val granted = result.values.any { it } // lokasi perkiraan saja sudah cukup
+        val waiting = pending.toList()
+        pending.clear()
+        waiting.forEach { it(granted) }
     }
     key(html) {
         AndroidView(modifier = modifier, factory = { context ->
@@ -46,8 +48,11 @@ actual fun HtmlView(html: String, modifier: Modifier, onMessage: (String) -> Uni
                         if (permissions.any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {
                             callback.invoke(origin, true, false)
                         } else {
-                            pending.value = { granted -> callback.invoke(origin, granted, false) }
-                            launcher.launch(permissions)
+                            // Peta bisa dimuat ulang saat dialog masih terbuka. Meminta izin dua kali
+                            // membuat permintaan kedua langsung dianggap ditolak, jadi cukup antre.
+                            val first = pending.isEmpty()
+                            pending.add { granted -> callback.invoke(origin, granted, false) }
+                            if (first) launcher.launch(permissions)
                         }
                     }
                 }

@@ -1,6 +1,6 @@
 package com.example.mallmap.data
 
-/* Hari tayang, masa kontrak, dan perkiraan jumlah spot. Hari ditulis "1234567": 1 = Senin ... 7 = Minggu. */
+/* Hari tayang dan masa kontrak. Hari ditulis "1234567": 1 = Senin ... 7 = Minggu. */
 
 const val ALL_DAYS = "1234567"
 val DAY_SHORT = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
@@ -51,28 +51,4 @@ fun weeklyRanges(start: String, end: String, days: String): List<IntRange> {
         val b = a + length
         if (b > week) listOf(a until week, 0 until b - week) else listOf(a until b)
     }
-}
-
-/** Detik blok yang berada di dalam jam operasional layar ([openAt] kosong = 24 jam). */
-private fun onAirSeconds(start: String, end: String, openAt: String, closeAt: String): Int {
-    val block = dayRanges(start, end)
-    val open = if (openAt.isBlank() || closeAt.isBlank()) listOf(0 until 1440) else dayRanges(openAt, closeAt)
-    return 60 * block.sumOf { a -> open.sumOf { b -> maxOf(0, minOf(a.last, b.last) - maxOf(a.first, b.first) + 1) } }
-}
-
-/**
- * Perkiraan minimal jumlah tayang konten [adId] per hari di satu videotron: lama blok dibagi lama satu putaran.
- * Bila hari-harinya berbeda, yang diambil hari dengan tayang paling sedikit.
- */
-fun estimatedDailySpots(
-    adId: Int, blocks: List<ScheduleBlock>, openAt: String, closeAt: String, durationOf: (Int) -> Int,
-): Int {
-    val days = blocks.filter { b -> b.schedules.any { it.adContentId == adId } }.flatMap { it.days.toList() }.distinct()
-    return days.minOfOrNull { day ->
-        blocks.filter { day in it.days }.sumOf { b ->
-            val loop = loopSeconds(b.schedules.map { durationOf(it.adContentId) })
-            if (loop <= 0) 0
-            else onAirSeconds(b.start, b.end, openAt, closeAt) / loop * b.schedules.count { it.adContentId == adId }
-        }
-    } ?: 0
 }
